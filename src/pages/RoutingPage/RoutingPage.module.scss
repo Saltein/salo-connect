@@ -1,3 +1,8 @@
 .sections {
   composes: sections from "../../shared/styles/controls.module.scss";
 }
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-control);
+}

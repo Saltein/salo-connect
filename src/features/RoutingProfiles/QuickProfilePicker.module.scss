@@ -1,0 +1,28 @@
+.picker {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: var(--gap-control);
+  justify-items: start;
+  font-size: var(--text-control);
+}
+
+.active {
+  overflow-wrap: anywhere;
+}
+
+.active strong {
+  display: block;
+  font-size: var(--text-body);
+}
+
+.picker label,
+.picker select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.picker select {
+  margin-top: var(--gap-small);
+}

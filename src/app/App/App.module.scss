@@ -1,17 +1,45 @@
-.notice {
-  composes: notice from "../../shared/styles/controls.module.scss";
+.shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+}
+
+.shell > main {
+  width: 100%;
+  margin: 0 auto;
+  overflow: auto;
+}
+
+.home {
+  display: flex;
+  flex-direction: column;
+  padding-block: 14px;
+}
+
+.dashboard {
+  flex: 1;
+  min-height: 0;
 }
 
 .page-title {
-  margin-bottom: 22px;
+  margin-bottom: 12px;
 }
 
-.notice.error {
-  background: var(--pink);
-  color: var(--pink-ink);
+.notifications {
+  position: absolute;
+  grid-row: 2;
+  top: 8px;
+  right: 12px;
+  z-index: 5;
+  display: grid;
+  gap: 6px;
+  max-width: min(420px, calc(100% - 24px));
+  pointer-events: none;
 }
+
 .loading {
-  min-height: 100vh;
+  min-height: 0;
   display: grid;
   align-content: center;
   justify-items: center;

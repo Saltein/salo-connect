@@ -1,12 +1,16 @@
 import { isConnectionActive } from "@/entities/client";
 import { Panel } from "@/shared/ui/Panel";
 import { Button } from "@/shared/ui/Button";
-import { useBusy, useCommands } from "@/entities/client";
+import { useDispatch } from "react-redux";
+import { session, useSession, useBusy, useCommands } from "@/entities/client";
 import { Snapshot } from "@/shared/api/contracts";
 import { Icon } from "@/shared/ui/Icon";
 
 import s from "./StorageSettings.module.scss";
 export function StorageSettings({ data }: { data: Snapshot }) {
+  const dispatch = useDispatch();
+  const count =
+    data.subscriptions.length + useSession((state) => state.demoIds.length);
   const busy = useBusy();
   const blocked = isConnectionActive(data.state.phase) || !!busy;
   const { act } = useCommands();
@@ -30,13 +34,24 @@ export function StorageSettings({ data }: { data: Snapshot }) {
         </Button>
         <Button
           variant="danger"
-          disabled={blocked || data.updating}
+          disabled={blocked || data.updating || !count}
           onClick={() => {
-            if (confirm("Удалить подписку и список серверов?"))
-              act("clear", () => window.vpn.clear(), "Подписка удалена");
+            if (
+              confirm(
+                `Удалить все подписки (${count}) вместе с их серверами? Кастомные конфиги сохранятся.`,
+              )
+            )
+              act(
+                "clear",
+                async () => {
+                  await window.vpn.clear();
+                  dispatch(session.actions.clearDemos());
+                },
+                "Все подписки удалены",
+              );
           }}
         >
-          Удалить подписку
+          Удалить все подписки
         </Button>
       </div>
     </Panel>

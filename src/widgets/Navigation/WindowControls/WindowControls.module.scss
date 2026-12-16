@@ -1,0 +1,28 @@
+.controls {
+  justify-self: end;
+  align-self: start;
+  display: flex;
+  gap: 1px;
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.controls button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+}
+
+.controls button:hover {
+  background: var(--field);
+  color: var(--ink);
+}
+
+.controls .close:hover {
+  background: var(--pink);
+  color: var(--pink-ink);
+}

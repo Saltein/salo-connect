@@ -1,5 +1,6 @@
 .button-row {
   composes: button-row from "../../shared/styles/controls.module.scss";
+  margin-bottom: 0;
 }
 
 .muted {

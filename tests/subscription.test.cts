@@ -27,13 +27,13 @@ test("Base64, deduplication, skipped transport", () => {
       [
         vless,
         vless.replace("#%D0%A2%D0%B5%D1%81%D1%82", "#duplicate"),
-        vless.replace("type=tcp", "type=xhttp"),
+        vless.replace("type=tcp", "type=unsupported"),
       ].join("\n"),
     ),
   );
   assert.equal(p.profiles.length, 1);
   assert.equal(p.warnings.length, 1);
-  assert.match(p.warnings[0], /xhttp/);
+  assert.match(p.warnings[0], /unsupported/);
 });
 test("VMess uses decoded endpoint and websocket", () => {
   const p = parseUri(

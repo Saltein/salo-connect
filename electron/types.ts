@@ -1,5 +1,10 @@
 import type { Profile, Preferences } from "../src/shared/api/contracts";
 export interface StoredProfile extends Profile {
+  nativeXray?: string;
+  sourceDocument?: string;
+  sourceFormat?: "sing";
+  singPolicy?: boolean;
+  awg?: { dns?: string[]; allowed: string[] };
   outbound: Record<string, unknown> & {
     tls?: {
       server_name?: string;
@@ -14,8 +19,12 @@ export interface StoredProfile extends Profile {
   };
 }
 export interface ConfigOptions {
+  routing?: import("../src/shared/api/routing").RoutingProfile;
+  ruleSetFiles?: Record<string, string>;
   profiles: StoredProfile[];
   selectedId: string;
+  switchCandidates?: string[];
   mode?: Preferences["mode"];
+  destinations?: string[];
   apps?: Preferences["apps"];
 }

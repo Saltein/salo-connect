@@ -1,0 +1,17 @@
+.input {
+  composes: input-row from "../../shared/styles/controls.module.scss";
+}
+.hint {
+  composes: muted from "../../shared/styles/controls.module.scss";
+}
+.remove {
+  composes: icon-btn from "../../shared/styles/controls.module.scss";
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-control);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}

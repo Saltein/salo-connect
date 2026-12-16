@@ -1,6 +1,18 @@
-import { errorMessage } from "./errors";
+import { NetworkMonitor } from "./network-monitor.cjs";
+import { MonitorStore } from "./monitor-store.cjs";
+import { readProfile } from "./profile-routing.cjs";
+import {
+  presets,
+  manualTestProfiles,
+  builtin,
+} from "../src/shared/api/routing";
+import { previewForCore } from "./routing-preview.cjs";
+import { RuleSetManager, requiredSets } from "./rule-set-manager.cjs";
+import { parseAwg } from "./awg.cjs";
+import { normalizeDestinations, appRule } from "./routing-service.cjs";
+import { NetworkError, errorMessage } from "./errors";
 import type { Commands, Events } from "../src/shared/api/channels";
-import { Store } from "./store.cjs";
+import { SettingsService, type StoreData } from "./store.cjs";
 import {
   app,
   BrowserWindow,
@@ -13,39 +25,89 @@ import {
   nativeImage,
   nativeTheme,
 } from "electron";
+
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+
 import { parseSubscription, publicProfile } from "./subscription.cjs";
-import { downloadSubscription } from "./net.cjs";
-import { Core, version, scrub } from "./core.cjs";
-const exec = promisify(execFile);
+import {
+  downloadSubscription,
+  replaceSubscription,
+} from "./subscription-service.cjs";
+import {
+  PlatformNetworkService,
+  type PrivilegedNetworkService,
+  installedApplications,
+  listProcesses,
+} from "./platform-network-service.cjs";
+import { CoreManager } from "./core.cjs";
+import { OperationQueue } from "./core-adapter.cjs";
+import { LinuxReconnect } from "./platform/linux-reconnect.cjs";
+import { CoreRegistry, coreKind } from "./core-registry.cjs";
+import { XrayAdapter } from "./xray-adapter.cjs";
+import { SingBoxAdapter } from "./sing-box-adapter.cjs";
+import {
+  ConnectionService,
+  SettingsConfigHistory,
+} from "./connection-service.cjs";
+import { scrub } from "./diagnostics-service.cjs";
+let monitor: NetworkMonitor | undefined;
+const queue = new OperationQueue();
+let sets: RuleSetManager;
+let setControl = new AbortController();
+let setTick = false;
+async function updateSetsDue() {
+  if (setTick || shuttingDown || loadingError || !sets || !store.data.corePath)
+    return;
+  setTick = true;
+  try {
+    await mutate(() =>
+      sets.due(store.data.ruleSetInterval ?? 24, setControl.signal),
+    );
+  } catch {
+    /* Shutdown or unavailable storage. */
+  } finally {
+    setTick = false;
+  }
+}
+let refreshControl: AbortController | undefined;
 const appName = "salo.connect";
-import type { Snapshot, AppRule } from "../src/shared/api/contracts";
+import type { Preferences, Snapshot } from "../src/shared/api/contracts";
 let window: BrowserWindow | null,
   tray: Tray | null,
-  store: Store,
-  core: Core,
+  store: SettingsService,
+  core: CoreManager,
+  adapter: CoreRegistry,
+  network: PrivilegedNetworkService,
   timer: NodeJS.Timeout,
   shuttingDown = false,
   quitting = false,
   loadingError = "",
   updating = false,
+  installing = false,
   coreVersion = "",
-  state: Snapshot["state"] = { phase: "idle" },
-  queue: Promise<unknown> = Promise.resolve();
+  state: Snapshot["state"] = { phase: "disconnected" };
 const send = <K extends keyof Events>(name: K, value: Events[K]) => {
   if (window && !window.isDestroyed()) window.webContents.send(name, value);
 };
 function publicState(): Snapshot {
-  const { profiles, ...data } = store.data;
+  const {
+    profiles,
+    ruleSets,
+    lastWorking: _privateConfig,
+    originals: _privateSources,
+    ...data
+  } = store.data;
   return {
     ...data,
     profiles: profiles.map(publicProfile),
+    ruleSets: ruleSets.map(({ remote: _source, ...item }) => item),
     platform: process.platform,
     secure: store.secure,
     coreVersion,
+    engineProblems,
+    engineVersions: versions,
     state,
     updating,
     loadingError,
@@ -53,14 +115,14 @@ function publicState(): Snapshot {
 }
 function publish() {
   send("snapshot", publicState());
+  updateTrayMenu();
 }
 function mutate<T>(fn: () => Promise<T>) {
-  const next = queue.then(() => {
+  return queue.run(async () => {
+    if (shuttingDown) throw Error("Приложение завершает работу");
     if (loadingError) throw Error(loadingError);
     return fn();
   });
-  queue = next.catch(() => {});
-  return next;
 }
 function register<K extends keyof Commands>(
   name: K,
@@ -71,32 +133,70 @@ function register<K extends keyof Commands>(
   ipcMain.handle(name, async (event, ...args) => {
     if (
       event.sender !== window?.webContents ||
+      event.senderFrame !== window?.webContents.mainFrame ||
       event.senderFrame?.url !== window?.webContents.getURL()
     )
       throw Error("Неверный IPC отправитель");
     try {
+      if (shuttingDown) throw Error("Приложение завершает работу");
       return await fn(...(args as Parameters<Commands[K]>));
     } catch (e) {
-      throw Error(scrub(errorMessage(e)));
+      const message = scrub(errorMessage(e));
+      throw Error(
+        e instanceof NetworkError ? "[" + e.code + "] " + message : message,
+      );
     }
   });
 }
 function active() {
-  return (
-    ["connecting", "connected", "disconnecting"].includes(core.phase) ||
-    !!core.current
-  );
+  return core.active;
 }
 function requireIdle() {
-  if (active() || core.probe)
+  if (installing) throw Error("Дождитесь установки VPN-ядра");
+  if (core.running || core.probe)
     throw Error("Сначала отключите VPN и завершите проверки");
 }
-async function save() {
+function readSimpleRouting(patch: Partial<Preferences>) {
+  const result: Partial<Pick<Preferences, "mode" | "apps" | "destinations">> =
+    {};
+  if ("mode" in patch) {
+    if (!patch.mode || !["all", "include", "exclude"].includes(patch.mode))
+      throw Error("Некорректный режим");
+    result.mode = patch.mode;
+  }
+  if ("apps" in patch) {
+    if (!Array.isArray(patch.apps) || patch.apps.length > 300)
+      throw Error("Некорректный список приложений");
+    result.apps = patch.apps.map(appRule);
+  }
+  if ("destinations" in patch)
+    result.destinations = normalizeDestinations(patch.destinations);
+  return result;
+}
+async function save(candidate: StoreData) {
   if (loadingError) throw Error(loadingError);
-  await store.save();
+  await store.save(candidate);
   publish();
 }
-async function refresh(url = store.data.url) {
+const engineProblems: Partial<Record<"sing-box" | "xray", string>> = {};
+const versions: Record<"sing-box" | "xray", string> = {
+  "sing-box": "",
+  xray: "",
+};
+async function selectEngine(binary: string) {
+  const verified = (await adapter.inspect(binary)).version;
+  const kind = coreKind(binary);
+  await store.save({
+    ...store.data,
+    [kind === "xray" ? "xrayPath" : "corePath"]: binary,
+  });
+  delete engineProblems[kind];
+  versions[kind] = verified;
+  coreVersion = Object.values(versions).filter(Boolean).join(" · ");
+  publish();
+  return verified;
+}
+async function refresh(url: string) {
   requireIdle();
   if (loadingError) throw Error(loadingError);
   if (updating) throw Error("Обновление уже выполняется");
@@ -105,21 +205,24 @@ async function refresh(url = store.data.url) {
   updating = true;
   publish();
   try {
-    const result = await downloadSubscription(url.trim());
+    refreshControl = new AbortController();
+    const result = await downloadSubscription(
+      url.trim(),
+      refreshControl.signal,
+    );
     return await mutate(async () => {
-      const d = store.data;
-      d.url = url.trim();
-      d.profiles = result.profiles;
-      d.warnings = result.warnings;
-      d.format = result.format;
-      d.info = result.info;
-      d.lastUpdate = Date.now();
-      if (!d.profiles.some((p) => p.id === d.selectedId))
-        d.selectedId = d.profiles[0].id;
-      await save();
-      return { count: d.profiles.length, skipped: d.warnings.length };
+      const d = structuredClone(store.data);
+      requireIdle();
+      replaceSubscription(d, url, result);
+      await save(d);
+      return {
+        count: result.profiles.length,
+        skipped: result.warnings.length,
+        advisory: result.advisory,
+      };
     });
   } finally {
+    refreshControl = undefined;
     updating = false;
     publish();
   }
@@ -127,74 +230,41 @@ async function refresh(url = store.data.url) {
 function schedule() {
   clearInterval(timer);
   timer = setInterval(() => {
-    const d = store.data;
-    if (
-      d.autoRefresh &&
-      d.url &&
-      !active() &&
-      !core.probe &&
-      !updating &&
-      Date.now() - (d.lastUpdate || 0) >= d.interval * 60000
-    )
-      refresh().catch((e) =>
-        send("notice", {
-          type: "error",
-          text: `Автообновление: ${scrub(errorMessage(e))}`,
-        }),
-      );
+    void refreshDue();
+    void updateSetsDue();
   }, 60000);
 }
-async function listProcesses() {
-  if (process.platform === "win32") {
-    const { stdout } = await exec(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Get-Process | ForEach-Object { if ($_.Path) { $_.Path } }",
-      ],
-      { windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024 },
-    );
-    return [
-      ...new Set(
-        stdout
-          .split(/\r?\n/)
-          .map((x) => x.trim())
-          .filter((x) => /^[a-z]:\\/i.test(x)),
-      ),
-    ].sort();
+async function refreshDue() {
+  const d = store.data;
+  if (loadingError || !d.autoRefresh || updating || active() || core.probe)
+    return;
+  for (const source of [...d.subscriptions]) {
+    if (!store.data.autoRefresh || updating || active() || core.probe) break;
+    if (
+      !store.data.subscriptions.some(
+        (s) => s.id === source.id && s.lastUpdate === source.lastUpdate,
+      ) ||
+      Date.now() - (source.lastUpdate || 0) < d.interval * 60000
+    )
+      continue;
+    try {
+      await refresh(source.url);
+    } catch (e) {
+      send("notice", {
+        type: "error",
+        text: "Автообновление: " + scrub(errorMessage(e)),
+      });
+    }
   }
-  if (process.platform === "linux") {
-    const pids = (await fs.readdir("/proc")).filter((x) => /^\d+$/.test(x));
-    const result = await Promise.all(
-      pids.map((x) => fs.readlink(`/proc/${x}/exe`).catch(() => "")),
-    );
-    return [
-      ...new Set(
-        result.filter((x) => x.startsWith("/") && !x.endsWith(" (deleted)")),
-      ),
-    ].sort();
-  }
-  return [];
 }
-function appRule(a: AppRule) {
-  if (
-    !a ||
-    !["path", "name"].includes(a.kind) ||
-    typeof a.value !== "string" ||
-    a.value.length > 1024 ||
-    !a.value.trim() ||
-    /[\u0000-\u001f]/.test(a.value)
-  )
-    throw Error("Некорректное приложение");
-  const value = a.value.trim();
-  if (a.kind === "path" && !path.isAbsolute(value))
-    throw Error("Требуется абсолютный путь");
-  if (a.kind === "name" && /[\\/]/.test(value))
-    throw Error("Введите только имя процесса");
-  return { kind: a.kind, value };
+function trayIcon(connected: boolean) {
+  return path.join(
+    app.getAppPath(),
+    "electron",
+    connected ? "tray-on.png" : "tray-off.png",
+  );
 }
+let trayConnected = false;
 function destroyTray() {
   tray?.destroy();
   tray = null;
@@ -204,57 +274,155 @@ function showWindow() {
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
-  destroyTray();
 }
-function hideToTray() {
+async function connectSelected() {
+  if (installing) throw Error("Дождитесь установки VPN-ядра");
+  if (loadingError) throw Error(loadingError);
+  if (updating) throw Error("Дождитесь обновления");
+  if (!coreVersion) throw Error("Выберите VPN-ядро в настройках");
+  return network.connect();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const { profiles, selectedId } = store.data;
+  const selected = profiles.find((profile) => profile.id === selectedId);
+  const phase = core.phase;
+  const connected = state.tunnelRunning === true;
+  const canDisconnect = connected || state.trafficBlocked === true;
+  if (connected !== trayConnected) {
+    tray.setImage(trayIcon(connected));
+    trayConnected = connected;
+  }
+  tray.setToolTip(
+    appName +
+      " · " +
+      (state.trafficBlocked
+        ? "Трафик временно защищён"
+        : connected
+          ? "VPN включён"
+          : "VPN выключен"),
+  );
+  const label = {
+    disconnected: "Подключить VPN",
+    switching: "Переключение…",
+    reconnecting: "Восстановление…",
+    error: canDisconnect ? "Отключить VPN и снять защиту" : "Подключить VPN",
+    connected: "Отключить VPN",
+    connecting: "Подключение…",
+    disconnecting: "Отключение…",
+  }[phase];
+  const canConnect =
+    !!selected &&
+    !!coreVersion &&
+    !loadingError &&
+    !updating &&
+    !core.probe &&
+    !core.running;
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: selected?.name.replaceAll("&", "&&") || "Сервер не выбран",
+        enabled: false,
+      },
+      {
+        label,
+        enabled:
+          !shuttingDown &&
+          (canConnect || (canDisconnect && phase !== "disconnecting")),
+        click: async () => {
+          if (shuttingDown || quitting || core.phase !== phase) return;
+          try {
+            if (canDisconnect) await network.disconnect();
+            else await connectSelected();
+          } catch (error) {
+            dialog.showErrorBox(appName, scrub(errorMessage(error)));
+          }
+        },
+      },
+      { type: "separator" },
+      { label: `Открыть ${appName}`, click: showWindow },
+      { label: "Выйти", click: () => app.quit() },
+    ]),
+  );
+}
+
+function ensureTray() {
+  if (tray) return;
   try {
-    if (!tray) {
-      const icon = nativeImage.createFromPath(
-        path.join(app.getAppPath(), "electron/tray.png"),
-      );
-      if (icon.isEmpty()) throw Error("Не удалось загрузить значок трея");
-      tray = new Tray(icon);
-      tray.setToolTip(appName);
-      tray.setContextMenu(
-        Menu.buildFromTemplate([
-          { label: `Открыть ${appName}`, click: showWindow },
-          { label: "Выйти", click: () => app.quit() },
-        ]),
-      );
-      tray.on("click", showWindow);
-    }
-    window?.hide();
-  } catch (e) {
+    trayConnected = state.tunnelRunning === true;
+    const icon = nativeImage.createFromPath(trayIcon(trayConnected));
+    if (icon.isEmpty()) throw Error("Не удалось загрузить значок трея");
+    tray = new Tray(icon);
+    tray.setToolTip(appName);
+    tray.on("click", showWindow);
+    updateTrayMenu();
+  } catch (error) {
     destroyTray();
-    console.warn("Не удалось свернуть приложение в трей:", errorMessage(e));
-    app.quit();
+    console.warn("Не удалось создать значок трея:", errorMessage(error));
   }
 }
+
+function hideToTray() {
+  ensureTray();
+  if (tray) window?.hide();
+  else app.quit();
+}
 function createWindow() {
+  const development = !app.isPackaged && process.env.SALO_DEV === "1";
   window = new BrowserWindow({
     width: 1180,
     height: 840,
+    frame: false,
     minWidth: 900,
     minHeight: 650,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#111719" : "#ffffff",
     title: appName,
-    icon: path.join(app.getAppPath(), "electron/icon.png"),
+    icon: path.join(app.getAppPath(), "electron/desktop-icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      devTools: development,
     },
   });
+  if (development) {
+    const contents = window.webContents;
+    contents.on("before-input-event", (event, input) => {
+      if (
+        input.type === "keyDown" &&
+        input.control &&
+        input.shift &&
+        !input.alt &&
+        !input.meta &&
+        input.code === "KeyI"
+      ) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) contents.toggleDevTools();
+      }
+    });
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (e) => e.preventDefault());
   window.webContents.session.setPermissionRequestHandler(
     (_wc, _perm, callback) => callback(false),
   );
-  window.loadFile(path.join(app.getAppPath(), "dist/index.html"));
+  void window
+    .loadFile(path.join(app.getAppPath(), "dist/index.html"))
+    .catch((error: unknown) => {
+      if (shuttingDown || quitting || !window) return;
+      dialog.showErrorBox(
+        appName,
+        `Не удалось загрузить интерфейс. ${errorMessage(error)}`,
+      );
+      app.quit();
+    });
   window.once("ready-to-show", () => window?.show());
+  window.on("maximize", () => send("window-maximized", true));
+  window.on("unmaximize", () => send("window-maximized", false));
   window.on("close", (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -266,6 +434,15 @@ function createWindow() {
     window = null;
   });
 }
+// Source launches before 1.1.0 used the npm package name for Electron's profile.
+if (!app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
+  const legacyDir = path.join(app.getPath("appData"), "quattro-desktop-client");
+  if (existsSync(path.join(legacyDir, "settings.json")) &&
+      !existsSync(path.join(app.getPath("userData"), "settings.json"))) {
+    app.setPath("userData", legacyDir);
+    app.setPath("sessionData", legacyDir);
+  }
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -276,57 +453,414 @@ if (!app.requestSingleInstanceLock()) {
       Menu.setApplicationMenu(null);
       const dir = app.getPath("userData");
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-      store = new Store(dir, safeStorage);
+      store = new SettingsService(dir, safeStorage);
       try {
         await store.load();
       } catch (e) {
         loadingError = `Настройки не прочитаны: ${scrub(errorMessage(e))}. Файл сохранён без изменений.`;
       }
       nativeTheme.themeSource = store.data.theme === "dark" ? "dark" : "light";
-      core = new Core(
-        dir,
-        (s) => {
-          state = s;
+      const reconnect =
+        process.platform === "linux" ? new LinuxReconnect() : undefined;
+      adapter = new CoreRegistry(
+        new SingBoxAdapter(
+          dir,
+          (line) => send("log", line),
+          undefined,
+          reconnect,
+        ),
+        new XrayAdapter(
+          (line) => send("log", line),
+          reconnect,
+          () => monitor?.enabled ?? false,
+        ),
+      );
+      core = new CoreManager(
+        adapter,
+        queue,
+        (next) => {
+          state = next;
           publish();
         },
-        (line) => send("log", line),
+        new SettingsConfigHistory(store),
       );
-      if (store.data.corePath)
-        try {
-          coreVersion = await version(store.data.corePath);
-        } catch {}
+      try {
+        const monitorDir = path.join(dir, "network-monitor");
+        await fs.mkdir(monitorDir, { recursive: true, mode: 0o700 });
+        monitor = new NetworkMonitor(
+          new MonitorStore(path.join(monitorDir, "stats.sqlite")),
+          () => core.monitorSource,
+          () => {
+            if (window?.isVisible()) send("monitor", Date.now());
+          },
+          async (file) =>
+            (await app.getFileIcon(file, { size: "small" })).toDataURL(),
+        );
+      } catch {
+        // An unavailable statistics database must not prevent starting the VPN.
+      }
+      function networkMonitor() {
+        if (!monitor) throw Error("Локальная база Network Monitor недоступна");
+        return monitor;
+      }
+      register("monitorSummary", (days) => networkMonitor().summary(days));
+      register("monitorRows", (query) => networkMonitor().page(query));
+      register("monitorSettings", (value) => networkMonitor().configure(value));
+      register("monitorClear", () => networkMonitor().clear());
+      register("monitorClose", (id) => networkMonitor().close(id));
+      const resourceDir = path.join(dir, "routing-sets");
+      sets = new RuleSetManager(
+        resourceDir,
+        () => store.data.ruleSets,
+        async (item) => {
+          const list = store.data.ruleSets.filter((s) => s.id !== item.id);
+          await save({ ...store.data, ruleSets: [...list, item] });
+        },
+        () => store.data.corePath,
+        (text) => send("notice", { type: "error", text }),
+      );
+      await sets.init();
+      const connection = new ConnectionService(
+        core,
+        () => store.data,
+        resourceDir,
+        sets,
+        adapter,
+      );
+      network = new PlatformNetworkService(
+        () => connection.connect(),
+        () => core.stop(),
+      );
+      for (const binary of [store.data.corePath, store.data.xrayPath]) {
+        if (binary)
+          try {
+            versions[coreKind(binary)] = (
+              await adapter.inspect(binary)
+            ).version;
+          } catch (e) {
+            engineProblems[coreKind(binary)] = scrub(errorMessage(e));
+          }
+      }
+      coreVersion = Object.values(versions).filter(Boolean).join(" · ");
+      function resolveRouting(id: string | null) {
+        if (id === null) return null;
+        const profile = [
+          ...presets,
+          ...manualTestProfiles,
+          ...store.data.routingProfiles,
+        ].find((p) => p.id === id);
+        if (!profile) throw Error("Профиль не найден");
+        return readProfile(profile);
+      }
+      register("exportRouting", async (input) => {
+        const profile = readProfile(input);
+        const result = await dialog.showSaveDialog(window!, {
+          defaultPath: "routing-profile.json",
+          filters: [{ name: "JSON", extensions: ["json"] }],
+        });
+        if (!result.canceled && result.filePath)
+          await fs.writeFile(
+            result.filePath,
+            JSON.stringify(profile, null, 2),
+            { mode: 0o600 },
+          );
+      });
+      register("saveRouting", (input) =>
+        mutate(async () => {
+          const profile = readProfile(input);
+          if (builtin(profile.id))
+            throw Error("Создайте копию встроенного профиля");
+          const list = store.data.routingProfiles.filter(
+            (p) => p.id !== profile.id,
+          );
+          if (list.length >= 128) throw Error("Лимит профилей — 128");
+          profile.modifiedAt = new Date().toISOString();
+          await save({ ...store.data, routingProfiles: [...list, profile] });
+          return profile;
+        }),
+      );
+      register("deleteRouting", (id) =>
+        mutate(async () => {
+          if (
+            typeof id !== "string" ||
+            builtin(id) ||
+            store.data.appliedRouting?.id === id
+          )
+            throw Error("Нельзя удалить встроенный или применённый профиль");
+          resolveRouting(id);
+          await save({
+            ...store.data,
+            routingProfiles: store.data.routingProfiles.filter(
+              (p) => p.id !== id,
+            ),
+          });
+        }),
+      );
+      register("previewRouting", async (input) => {
+        const profile = readProfile(input);
+        const c = connection.config(profile);
+        c.options.ruleSetFiles = {
+          ...sets.preview(profile),
+          ...c.options.ruleSetFiles,
+        };
+        return previewForCore(c.options, store.data.coreChoice ?? "auto", {
+          "sing-box": store.data.corePath,
+          xray: store.data.xrayPath ?? "",
+        });
+      });
+      register("applyRouting", async (id) => {
+        if (id !== null && typeof id !== "string")
+          throw Error("Некорректный ID профиля");
+        // While idle, the simple rules can be edited before the next connect.
+        if (
+          id === null &&
+          (core.phase !== "connected" || !store.data.appliedRouting)
+        ) {
+          return mutate(async () => {
+            if (core.phase !== "connected" || store.data.appliedRouting)
+              requireIdle();
+            if (
+              store.data.routingEditor !== "simple" ||
+              store.data.appliedRouting
+            )
+              await save({
+                ...store.data,
+                routingEditor: "simple",
+                appliedRouting: null,
+              });
+          });
+        }
+        if (
+          !coreVersion ||
+          loadingError ||
+          installing ||
+          updating ||
+          core.probe
+        )
+          throw Error("Требуется готовое ядро и завершённое обновление");
+        if (core.phase === "connected") {
+          await connection.apply(
+            () => resolveRouting(id),
+            (c, signal) => adapter.check(c.binary, c.options, signal),
+          );
+          publish();
+        } else
+          await mutate(async () => {
+            requireIdle();
+            const profile = resolveRouting(id);
+            const c = await connection.prepare(profile, setControl.signal);
+            await adapter.check(c.binary, c.options);
+            await save({
+              ...store.data,
+              routingEditor: "advanced",
+              appliedRouting: profile,
+            });
+          });
+      });
+      register("setCatalog", () => sets.catalog());
+      register("refreshCatalog", () =>
+        mutate(() => sets.refreshCatalog(setControl.signal)),
+      );
+      register("addRuleSource", (source) =>
+        mutate(async () => {
+          const { remote: _source, ...item } = await sets.add(
+            source,
+            setControl.signal,
+          );
+          return item;
+        }),
+      );
+      register("updateRuleSet", (id) =>
+        mutate(async () => {
+          if (typeof id !== "string" || id.length > 180)
+            throw Error("Некорректный ID");
+          await sets.update(
+            id,
+            setControl.signal,
+            store.data.ruleSets.some((s) => s.id === id),
+          );
+        }),
+      );
+      register("setRuleInterval", (hours) =>
+        mutate(async () => {
+          if (![0, 1, 6, 12, 24, 72, 168].includes(hours))
+            throw Error("Недопустимый интервал");
+          await save({ ...store.data, ruleSetInterval: hours });
+        }),
+      );
+      register("rollbackRuleSet", (id) => mutate(() => sets.rollback(id)));
+      register("removeRuleSet", (id) =>
+        mutate(async () => {
+          if (
+            typeof id !== "string" ||
+            !store.data.ruleSets.some((s) => s.id === id)
+          )
+            throw Error("Набор не найден");
+          if (
+            [...store.data.routingProfiles, store.data.appliedRouting].some(
+              (p) =>
+                p &&
+                requiredSets({
+                  ...p,
+                  rules: p.rules.map((r) => ({ ...r, enabled: true })),
+                }).has(id),
+            )
+          )
+            throw Error("Сначала удалите ссылки на набор из профилей");
+          await save({
+            ...store.data,
+            ruleSets: store.data.ruleSets.filter((s) => s.id !== id),
+          });
+        }),
+      );
+      register("importRuleSet", async () => {
+        const r = await dialog.showOpenDialog(window!, {
+          properties: ["openFile"],
+          filters: [{ name: "Sing-box rule-set", extensions: ["json", "srs"] }],
+        });
+        if (r.canceled) return null;
+        return mutate(() => sets.importFile(r.filePaths[0]));
+      });
       register("get", () => publicState());
+      register("window-minimize", () => window?.minimize());
+      register("window-toggle-maximize", () => {
+        if (window?.isMaximized()) window.unmaximize();
+        else window?.maximize();
+      });
+      register("window-close", () => window?.close());
+      register("window-is-maximized", () => window?.isMaximized() ?? false);
       register("refresh", (url) => refresh(url));
+      register("removeSubscription", (id) =>
+        mutate(async () => {
+          requireIdle();
+          if (updating) throw Error("Дождитесь обновления");
+          const d = structuredClone(store.data);
+          d.subscriptions = d.subscriptions.filter((s) => s.id !== id);
+          d.profiles = d.profiles.filter((p) => p.sourceId !== id);
+          d.url = d.subscriptions.at(-1)?.url ?? "";
+          if (!d.profiles.some((p) => p.id === d.selectedId))
+            d.selectedId = d.profiles[0]?.id ?? "";
+          await save(d);
+        }),
+      );
+      register("importAwg", async () => {
+        requireIdle();
+        const file = await dialog.showOpenDialog(window!, {
+          properties: ["openFile"],
+          filters: [{ name: "AmneziaWG", extensions: ["conf"] }],
+        });
+        if (file.canceled) return null;
+        return mutate(async () => {
+          requireIdle();
+          const source = file.filePaths[0];
+          if ((await fs.stat(source)).size > 131072)
+            throw Error("Файл слишком большой");
+          const profile = parseAwg(
+            await fs.readFile(source, "utf8"),
+            path.basename(source, path.extname(source)),
+          );
+          const d = structuredClone(store.data);
+          d.profiles = [
+            ...d.profiles.filter((p) => p.id !== profile.id),
+            profile,
+          ];
+          if (!d.selectedId) d.selectedId = profile.id;
+          await save(d);
+          return profile.name;
+        });
+      });
       register("import", (text) =>
         mutate(async () => {
           requireIdle();
           if (typeof text !== "string") throw Error("Некорректные данные");
           const r = parseSubscription(text);
-          const d = store.data;
-          d.profiles = r.profiles;
-          d.warnings = r.warnings;
-          d.format = r.format;
-          d.info = {};
-          d.selectedId = r.profiles[0].id;
-          d.lastUpdate = Date.now();
-          d.url = "";
-          await save();
-          return { count: r.profiles.length, skipped: r.warnings.length };
+          const d = structuredClone(store.data);
+          if (r.original) (d.originals ??= {})[r.original.id] = r.original.text;
+          const incoming = new Set(r.profiles.map((p) => p.id));
+          d.profiles = [
+            ...d.profiles.filter((p) => !incoming.has(p.id)),
+            ...r.profiles,
+          ];
+          if (!d.selectedId) d.selectedId = r.profiles[0].id;
+          await save(d);
+          return {
+            count: r.profiles.length,
+            skipped: r.warnings.length,
+            advisory: r.advisory,
+          };
         }),
       );
-      register("select", (id) =>
-        mutate(async () => {
+      register("select", async (id, mode = "preserve") => {
+        if (
+          typeof id !== "string" ||
+          !["preserve", "new-connections", "force"].includes(mode)
+        )
+          throw Error("Некорректный запрос переключения сервера");
+        if (loadingError) throw Error(loadingError);
+        if (updating || installing)
+          throw Error("Дождитесь окончания обновления");
+        if (core.running) return connection.switchServer(id, mode);
+        return mutate(async () => {
           requireIdle();
           if (!store.data.profiles.some((p) => p.id === id))
             throw Error("Сервер не найден");
-          store.data.selectedId = id;
-          await save();
-        }),
-      );
-      register("settings", (patch) =>
-        mutate(async () => {
-          if (!patch || typeof patch !== "object")
-            throw Error("Некорректные настройки");
+          await save({ ...store.data, selectedId: id });
+        });
+      });
+      register("settings", async (patch) => {
+        if (!patch || typeof patch !== "object" || Array.isArray(patch))
+          throw Error("Некорректные настройки");
+        if ("coreChoice" in patch) {
+          const choice = patch.coreChoice;
+          if (
+            Object.keys(patch).length !== 1 ||
+            !choice ||
+            !["auto", "sing-box", "xray"].includes(choice)
+          )
+            throw Error("Выберите одно из доступных ядер");
+          if (updating || installing || loadingError)
+            throw Error("Настройки ядра сейчас недоступны");
+          if (core.running) {
+            await connection.changeCore(choice);
+            publish();
+            return;
+          }
+          return mutate(async () => {
+            requireIdle();
+            const d = store.data;
+            if (
+              d.selectedId &&
+              (choice === "xray"
+                ? d.xrayPath
+                : choice === "sing-box"
+                  ? d.corePath
+                  : d.xrayPath || d.corePath)
+            )
+              await connection.resolve(
+                connection.config(),
+                setControl.signal,
+                choice,
+              );
+            await save({ ...store.data, coreChoice: choice });
+          });
+        }
+        const simple = readSimpleRouting(patch);
+        const routingKeys = Object.keys(simple);
+        if (routingKeys.length && core.running) {
+          if (loadingError) throw Error(loadingError);
+          if (
+            installing ||
+            updating ||
+            Object.keys(patch).length !== routingKeys.length
+          )
+            throw Error(
+              "Примените сетевые настройки отдельно после обновления",
+            );
+          await connection.applySimple(simple);
+          publish();
+          return;
+        }
+        return mutate(async () => {
           if ("closeToTray" in patch && typeof patch.closeToTray !== "boolean")
             throw Error("Некорректная настройка сворачивания в трей");
           if (
@@ -334,22 +868,23 @@ if (!app.requestSingleInstanceLock()) {
             !["light", "dark"].includes(patch.theme ?? "")
           )
             throw Error("Некорректная тема оформления");
-          const d = store.data;
-          if ("mode" in patch || "apps" in patch) requireIdle();
-          if ("mode" in patch) {
+          const d = { ...structuredClone(store.data), ...simple };
+          if ("routingEditor" in patch) {
             if (
-              !patch.mode ||
-              !["all", "include", "exclude"].includes(patch.mode)
+              patch.routingEditor !== "advanced" &&
+              patch.routingEditor !== "simple"
             )
-              throw Error("Некорректный режим");
-            d.mode = patch.mode;
+              throw Error("Некорректный режим настроек маршрутизации");
+            if (patch.routingEditor === "simple" && d.appliedRouting)
+              throw Error("Переключите действующий профиль в простой режим");
+            d.routingEditor = patch.routingEditor;
           }
-          if ("apps" in patch) {
-            if (!Array.isArray(patch.apps) || patch.apps.length > 300)
-              throw Error("Некорректный список приложений");
-            d.apps = patch.apps.map(appRule);
+          if (routingKeys.length) requireIdle();
+          if ("autoRefresh" in patch) {
+            if (typeof patch.autoRefresh !== "boolean")
+              throw Error("Некорректная настройка автообновления");
+            d.autoRefresh = patch.autoRefresh;
           }
-          if ("autoRefresh" in patch) d.autoRefresh = !!patch.autoRefresh;
           if ("interval" in patch) {
             if (
               !patch.interval ||
@@ -358,21 +893,13 @@ if (!app.requestSingleInstanceLock()) {
               throw Error("Некорректный интервал");
             d.interval = patch.interval;
           }
-          const previousCloseToTray = d.closeToTray;
-          const previousTheme = d.theme;
           if (typeof patch.closeToTray === "boolean")
             d.closeToTray = patch.closeToTray;
           if (patch.theme) d.theme = patch.theme;
-          try {
-            await save();
-          } catch (e) {
-            d.closeToTray = previousCloseToTray;
-            d.theme = previousTheme;
-            throw e;
-          }
+          await save(d);
           if ("theme" in patch) nativeTheme.themeSource = d.theme;
-        }),
-      );
+        });
+      });
       register("pick-apps", async () => {
         const r = await dialog.showOpenDialog(window!, {
           title: "Исполняемые файлы",
@@ -390,11 +917,28 @@ if (!app.requestSingleInstanceLock()) {
           })),
         );
       });
+      register("installedApplications", installedApplications);
       register("processes", listProcesses);
-      register("choose-core", async () => {
+      register("install-core", async (variant) => {
+        if (variant !== undefined && variant !== "awg" && variant !== "xray")
+          throw Error("Неизвестный вариант ядра");
+        requireIdle();
+        installing = true;
+        try {
+          return await mutate(async () =>
+            selectEngine(await network.installCore(variant)),
+          );
+        } finally {
+          installing = false;
+          updateTrayMenu();
+        }
+      });
+      register("choose-core", async (kind = "sing-box") => {
+        if (kind !== "sing-box" && kind !== "xray")
+          throw Error("Неизвестное ядро");
         requireIdle();
         const r = await dialog.showOpenDialog(window!, {
-          title: "Выберите официальный sing-box",
+          title: "Выберите официальный " + kind,
           properties: ["openFile"],
           filters:
             process.platform === "win32"
@@ -407,73 +951,92 @@ if (!app.requestSingleInstanceLock()) {
           const p = await fs.realpath(r.filePaths[0]);
           if (
             path.basename(p).toLowerCase() !==
-            (process.platform === "win32" ? "sing-box.exe" : "sing-box")
+            kind + (process.platform === "win32" ? ".exe" : "")
           )
-            throw Error("Выберите файл sing-box из официального релиза");
-          coreVersion = await version(p);
-          store.data.corePath = p;
-          await save();
-          return coreVersion;
+            throw Error("Выберите файл " + kind + " из официального релиза");
+          return selectEngine(p);
         });
       });
-      register("connect", async () => {
-        if (loadingError) throw Error(loadingError);
-        if (updating) throw Error("Дождитесь обновления");
-        if (!coreVersion) throw Error("Сначала выберите sing-box в настройках");
-        const d = store.data;
-        return core.start(d.corePath, {
-          profiles: d.profiles,
-          selectedId: d.selectedId,
-          apps: d.apps,
-          mode: d.mode,
-        });
+      register("xrayStatus", () => mutate(() => core.xrayControl().status()));
+      register("xrayBalance", (pool, target) => {
+        if (
+          typeof pool !== "string" ||
+          pool.length > 160 ||
+          (target !== null &&
+            (typeof target !== "string" || target.length > 200))
+        )
+          throw Error("Некорректный балансировщик или тег выхода");
+        return mutate(() => core.xrayControl().balance(pool, target));
       });
-      register("disconnect", () => core.stop());
+      register("connect", connectSelected);
+      register("disconnect", () => network.disconnect());
       register("ping", async (id) => {
-        if (!coreVersion) throw Error("Сначала выберите sing-box");
+        if (installing) throw Error("Дождитесь установки VPN-ядра");
+        if (id !== undefined && typeof id !== "string")
+          throw Error("Некорректный ID сервера");
+        const d = store.data;
         const profiles = id
-          ? store.data.profiles.filter((p) => p.id === id)
-          : store.data.profiles;
+          ? d.profiles.filter((p) => p.id === id)
+          : d.profiles;
         if (!profiles.length) throw Error("Нет серверов для проверки");
-        return core.ping(store.data.corePath, profiles, (r) =>
-          send("ping-result", r),
+        const pending = core.ping(
+          d.corePath,
+          profiles,
+          (r) => send("ping-result", r),
+          (group) => {
+            const xray =
+              d.coreChoice === "xray" ||
+              (d.coreChoice !== "sing-box" &&
+                (!d.corePath || group.some((p) => p.nativeXray)));
+            const binary = xray ? d.xrayPath : d.corePath;
+            if (!binary)
+              throw Error(
+                "Выберите " + (xray ? "Xray" : "sing-box") + " в настройках",
+              );
+            return binary;
+          },
         );
+        updateTrayMenu();
+        return pending.finally(updateTrayMenu);
       });
       register("cancel-ping", () => core.probe?.cancel());
-      register("open-releases", () =>
-        shell.openExternal("https://github.com/SagerNet/sing-box/releases"),
-      );
+      register("open-releases", (kind = "sing-box") => {
+        if (kind !== "sing-box" && kind !== "xray")
+          throw Error("Неизвестное ядро");
+        return shell.openExternal(
+          kind === "xray"
+            ? "https://github.com/XTLS/Xray-core/releases/tag/v26.11.9"
+            : "https://github.com/SagerNet/sing-box/releases",
+        );
+      });
       register("open-data", () => shell.openPath(dir));
       register("clear", () =>
         mutate(async () => {
           requireIdle();
           if (updating) throw Error("Дождитесь обновления");
-          Object.assign(store.data, {
+          const custom = store.data.profiles.filter(
+            (profile) => !profile.sourceId,
+          );
+          const d = {
+            ...store.data,
             url: "",
-            profiles: [],
-            selectedId: "",
+            subscriptions: [],
+            profiles: custom,
+            selectedId: custom.some((p) => p.id === store.data.selectedId)
+              ? store.data.selectedId
+              : (custom[0]?.id ?? ""),
             warnings: [],
             info: {},
             lastUpdate: null,
             format: "",
-          });
-          await save();
+          };
+          await save(d);
         }),
       );
       createWindow();
+      ensureTray();
       schedule();
-      if (
-        !loadingError &&
-        store.data.url &&
-        store.data.autoRefresh &&
-        Date.now() - (store.data.lastUpdate || 0) >= store.data.interval * 60000
-      )
-        refresh().catch((e) =>
-          send("notice", {
-            type: "error",
-            text: `Автообновление: ${scrub(errorMessage(e))}`,
-          }),
-        );
+      void refreshDue();
     })
     .catch((e) => {
       dialog.showErrorBox(appName, scrub(errorMessage(e)));
@@ -481,21 +1044,29 @@ if (!app.requestSingleInstanceLock()) {
     });
 }
 app.on("window-all-closed", () => app.quit());
-app.on("will-quit", destroyTray);
+app.on("will-quit", () => {
+  monitor?.stop();
+  destroyTray();
+});
 app.on("before-quit", (e) => {
   if (!core || quitting) return;
   e.preventDefault();
   if (shuttingDown) return;
   shuttingDown = true;
+  updateTrayMenu();
   clearInterval(timer);
-  queue
-    .then(() => core.shutdown())
+  setControl.abort();
+  refreshControl?.abort();
+  core
+    .stop()
     .then(() => {
       quitting = true;
       app.quit();
     })
     .catch((e) => {
       shuttingDown = false;
+      setControl = new AbortController();
+      updateTrayMenu();
       schedule();
       showWindow();
       dialog.showErrorBox(

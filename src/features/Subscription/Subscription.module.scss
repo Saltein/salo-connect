@@ -4,6 +4,8 @@
 
 .input-row {
   composes: input-row from "../../shared/styles/controls.module.scss";
+  margin-bottom: 0;
+  justify-content: end;
 }
 
 .muted {
@@ -47,16 +49,44 @@
   font-size: var(--text-small);
 }
 
+.sub-meta {
+  margin-top: var(--gap-control);
+}
+
 .quota {
   border-top: 1px solid var(--line);
   margin-top: 12px;
   padding-top: 12px;
 }
 .manual {
+  display: flex;
+  flex-direction: column;
   margin-top: 14px;
 }
 .manual button {
   margin-top: 8px;
+}
+.manual span {
+  margin-left: 16px;
+}
+.ir-button {
+  height: 24px;
+}
+
+.info-block {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  & span {
+    font-size: var(--text-small);
+  }
+}
+
+.divider {
+  height: 1px;
+  background-color: var(--line);
+  margin-top: var(--gap-control);
 }
 
 @media (max-width: 520px) {

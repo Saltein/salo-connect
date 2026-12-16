@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildConfig } from "../electron/config.cjs";
+import {
+  buildConfig,
+  classifySettingsChange,
+  selectedOutbound,
+} from "../electron/config.cjs";
 import { parseUri } from "../electron/subscription.cjs";
 const p = parseUri(
   "vless://00000000-0000-4000-8000-000000000001@server.example:443?security=tls",
@@ -62,6 +66,59 @@ test("no TUN for probe, local authenticated controller", () => {
 test("empty split selection and missing profile rejected", () => {
   assert.throws(() => buildConfig({ ...opts, mode: "include" }));
   assert.throws(() => buildConfig({ ...opts, selectedId: "bad" }));
+});
+
+test("classifies compiled changes and preserves the Selector for routing and DNS", () => {
+  const second = { ...p, id: "another" };
+  const current = {
+    binary: opts.corePath,
+    options: {
+      profiles: [p, second],
+      selectedId: p.id,
+      switchCandidates: [p.id, second.id],
+    },
+  };
+  const change = (patch: Partial<typeof current.options>) => ({
+    ...current,
+    options: { ...current.options, ...patch },
+  });
+  const compiled = buildConfig({ ...opts, ...current.options });
+  assert.equal(compiled.route.final, selectedOutbound);
+  assert.equal(compiled.dns.servers[1].detour, selectedOutbound);
+  assert.deepEqual(
+    compiled.outbounds.find((outbound) => outbound.tag === selectedOutbound),
+    {
+      type: "selector",
+      tag: selectedOutbound,
+      outbounds: [node, "node-another"],
+      default: node,
+      interrupt_exist_connections: false,
+    },
+  );
+  assert.equal(
+    classifySettingsChange(current, structuredClone(current)),
+    "none",
+  );
+  assert.equal(
+    classifySettingsChange(current, change({ selectedId: second.id })),
+    "api",
+  );
+  assert.equal(
+    classifySettingsChange(current, change({ switchCandidates: [p.id] })),
+    "config",
+  );
+  assert.equal(
+    classifySettingsChange(current, { ...current, binary: "/other/sing-box" }),
+    "core-restart",
+  );
+  const awg = { ...second, awg: { allowed: ["192.0.2.0/24"] } };
+  assert.equal(
+    classifySettingsChange(
+      current,
+      change({ profiles: [p, awg], selectedId: awg.id }),
+    ),
+    "tun-recreate",
+  );
 });
 test("Windows has no Linux-only auto_redirect option", () => {
   assert.equal(

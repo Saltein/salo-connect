@@ -1,0 +1,87 @@
+.editor,
+.details,
+.bulk,
+.fields {
+  display: grid;
+  gap: var(--gap-control);
+  min-width: 0;
+}
+.editor h2,
+.editor h3,
+.editor p {
+  margin: 0;
+}
+.line,
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-small);
+}
+.editor fieldset {
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: var(--radius-control);
+  min-width: 0;
+}
+.editor label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.editor input:not([type="checkbox"]),
+.editor select {
+  max-width: 100%;
+}
+.condition,
+.bulk,
+.details {
+  padding: 8px;
+  background: var(--field);
+  border-radius: var(--radius-control);
+}
+.branch {
+  display: flex;
+  align-items: center;
+  border-left: 2px solid var(--input-line);
+  padding-left: 8px;
+  margin: 6px 0;
+  overflow-x: auto;
+}
+.row {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.handle {
+  cursor: grab;
+  color: var(--muted);
+  font-size: 1.3rem;
+}
+.notes {
+  margin: 0;
+  color: var(--slow);
+}
+.preview {
+  overflow: auto;
+  max-height: 26rem;
+  background: var(--field);
+  padding: 12px;
+}
+.file {
+  cursor: pointer;
+  padding: 6px 10px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+}
+.file input {
+  width: 12em;
+}
+
+.editor > .operations {
+  display: grid;
+  gap: var(--gap-control);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}

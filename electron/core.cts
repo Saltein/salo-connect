@@ -1,297 +1,705 @@
-import { errorMessage } from "./errors";
+import type {
+  Ping,
+  ServerSwitch,
+  Snapshot,
+  SwitchMode,
+} from "../src/shared/api/contracts";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { CoreAdapter, CoreSession } from "./core-adapter.cjs";
+import { OperationQueue } from "./core-adapter.cjs";
+import { NetworkError, errorMessage } from "./errors";
 import type { ConfigOptions, StoredProfile } from "./types";
-import type { Snapshot, Ping } from "../src/shared/api/contracts";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { buildConfig } from "./config.cjs";
-import { freePort, api, delay } from "./net.cjs";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-function scrub(x: unknown) {
-  return String(x)
-    .replace(/(?:https?|vless|vmess|trojan|ss|hy2):\/\/[^\s]+/gi, "[URL]")
-    .replace(
-      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
-      "[UUID]",
-    )
-    .slice(0, 1200);
-}
-function run(bin: string, args: string[], timeout = 10000) {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(bin, args, {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(Error("Таймаут ядра"));
-    }, timeout);
-    for (const s of [child.stdout, child.stderr])
-      s.on("data", (d) => {
-        out = (out + d).slice(-6000);
-      });
-    child.once("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      code === 0
-        ? resolve(out)
-        : reject(Error(scrub(out) || `Код ядра: ${code}`));
-    });
-  });
-}
-async function version(bin: string) {
-  const v = await run(bin, ["version"]);
-  if (!/sing-box version 1\.(13|14)\./i.test(v))
-    throw Error("Нужен официальный sing-box 1.13.x или 1.14.x");
-  return v.split(/\r?\n/)[0];
-}
-class Core {
-  current: Awaited<ReturnType<Core["launch"]>> | null;
-  pending: ReturnType<Core["launch"]> | null;
-  probe: { cancel: () => Promise<void> } | null;
-  phase: Snapshot["state"]["phase"];
-  epoch: number;
+import { measureLatency } from "./latency-service.cjs";
+import { scrub } from "./diagnostics-service.cjs";
 
+export interface ConnectionConfig {
+  binary: string;
+  coreChoice?: import("../src/shared/api/contracts").CoreChoice;
+  options: ConfigOptions;
+}
+type State = Snapshot["state"];
+type VerifyServer = (
+  handle: CoreSession,
+  id: string,
+  signal: AbortSignal,
+) => Promise<void>;
+interface SwitchRequest {
+  id: string;
+  mode: SwitchMode;
+  prepare?: (signal: AbortSignal) => Promise<ConnectionConfig>;
+  resolve(): void;
+  reject(error: unknown): void;
+}
+export interface ConfigHistory {
+  remember(config: ConnectionConfig): Promise<void | (() => Promise<void>)>;
+  restoreSettings(): Promise<boolean>;
+}
+
+export class CoreManager {
+  private session?: CoreSession;
+  private lastWorking?: ConnectionConfig;
+  private operation?: AbortController;
+  private stopping?: Promise<void>;
+  private switchQueue?: { pending?: SwitchRequest };
+  private sessionExit?: AbortController;
+  private startedAt?: number;
+  private unblockTraffic?: () => Promise<void>;
+  probe?: { cancel(): Promise<void> };
+  phase: State["phase"] = "disconnected";
   constructor(
-    private dir: string,
-    private onState: (state: Snapshot["state"]) => void = () => {},
-    private onLog: (line: string) => void = () => {},
-  ) {
-    this.current = null;
-    this.phase = "idle";
-    this.epoch = 0;
-    this.probe = null;
-    this.pending = null;
+    private adapter: CoreAdapter,
+    private queue: OperationQueue,
+    private onState: (state: State) => void,
+    private history?: ConfigHistory,
+  ) {}
+
+  get monitorSource() {
+    if (
+      !this.sessionExit ||
+      this.sessionExit.signal.aborted ||
+      this.startedAt === undefined
+    )
+      return undefined;
+    return this.session?.monitor;
   }
-  state(phase: Snapshot["state"]["phase"], extra = {}) {
+
+  xrayControl() {
+    const session = this.session;
+    if (
+      this.phase !== "connected" ||
+      !session?.xrayStatus ||
+      !session.xrayBalance
+    )
+      throw new NetworkError("busy", "Требуется активная сессия Xray");
+    return { status: session.xrayStatus, balance: session.xrayBalance };
+  }
+  get active() {
+    return (
+      !!this.session ||
+      !!this.operation ||
+      !!this.stopping ||
+      !!this.unblockTraffic
+    );
+  }
+  get running() {
+    return (
+      !!this.session ||
+      !!this.unblockTraffic ||
+      (this.phase !== "disconnected" && this.phase !== "error")
+    );
+  }
+  private state(phase: State["phase"], extra: Omit<State, "phase"> = {}) {
     this.phase = phase;
-    this.onState({ phase, ...extra });
+    this.onState({
+      phase,
+      tunnelRunning:
+        !!this.session &&
+        !!this.sessionExit &&
+        !this.sessionExit.signal.aborted,
+      startedAt: this.startedAt,
+      engine: this.session?.engine,
+      trafficBlocked: !!this.unblockTraffic,
+      guardedReconnect: !!this.adapter.guardReplacement,
+      switchableIds: [...(this.session?.selector?.ids ?? [])],
+      ...extra,
+    });
   }
-  async launch(bin: string, params: ConfigOptions, tun: boolean) {
-    await version(bin);
-    const port = await freePort(),
-      controller = `127.0.0.1:${port}`,
-      secret = randomBytes(32).toString("hex");
-    const dir = await fs.mkdtemp(path.join(this.dir, "session-"));
-    const file = path.join(dir, "config.json");
-    let child: ReturnType<typeof spawn> | undefined;
-    let exit: string | null = null;
-    let stderr = "";
+  private async release() {
+    if (!this.session) return;
+    await this.session.stop();
+    this.session = undefined;
+    this.sessionExit = undefined;
+    this.startedAt = undefined;
+  }
+  private async remember(config: ConnectionConfig, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const undo = await this.history?.remember(config);
+    if (signal.aborted) {
+      await undo?.();
+      signal.throwIfAborted();
+    }
+    this.lastWorking = config;
+  }
+  private async connect(
+    config: ConnectionConfig,
+    signal: AbortSignal,
+    verify?: VerifyServer,
+  ) {
+    signal.throwIfAborted();
+    const handle = await this.adapter.launch(
+      config.binary,
+      config.options,
+      true,
+      signal,
+    );
+    if (handle.effectiveOptions)
+      config = { ...config, options: handle.effectiveOptions };
+    this.session = handle;
+    const lifetime = new AbortController();
+    this.sessionExit = lifetime;
+    void handle.done.then(() =>
+      lifetime.abort(new NetworkError("crash", "VPN-ядро остановилось")),
+    );
+    if (signal.aborted) {
+      await this.release();
+      signal.throwIfAborted();
+    }
+    const live = AbortSignal.any([signal, lifetime.signal]);
     try {
-      await fs.writeFile(
-        file,
-        JSON.stringify(
-          buildConfig({ ...params, controller, secret, tun, corePath: bin }),
-          null,
-          2,
-        ),
-        { mode: 0o600 },
+      await verify?.(handle, config.options.selectedId, live);
+      await this.remember(config, live);
+    } catch (error) {
+      await this.release();
+      throw error;
+    }
+    this.startedAt = Date.now();
+    if (!this.unblockTraffic) this.state("connected");
+    void handle.done
+      .then(() =>
+        this.queue.run(async () => {
+          if (this.session !== handle) return;
+          await this.release();
+          this.state("error", {
+            code: "crash",
+            message: "VPN-ядро остановилось",
+          });
+        }),
+      )
+      .catch(() =>
+        this.state("error", {
+          code: "startup",
+          message: "Не удалось очистить сессию ядра",
+        }),
       );
-      await run(bin, ["check", "-c", file]);
-      const running = spawn(bin, ["run", "-c", file], {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      child = running;
-      const done = new Promise<void>((resolve) => {
-        running.once("error", (e) => {
-          exit = errorMessage(e);
-          resolve();
-        });
-        running.once("close", (code, signal) => {
-          exit = `${code ?? signal ?? "exit"}`;
-          resolve();
-        });
-      });
-      for (const s of [running.stdout, running.stderr])
-        s.on("data", (d) => {
-          stderr = (stderr + scrub(d)).slice(-1600);
-          if (tun) this.onLog(scrub(d));
-        });
-      const handle = {
-        child: running,
-        done,
-        controller,
-        secret,
-        dir,
-        stop: async () => {
-          if (exit === null) {
-            running.kill();
-            await Promise.race([done, sleep(1800)]);
-            if (exit === null) {
-              running.kill("SIGKILL");
-              await Promise.race([done, sleep(1800)]);
+  }
+
+  private async removeGuard() {
+    await this.unblockTraffic?.();
+    this.unblockTraffic = undefined;
+  }
+
+  private async replace(
+    previous: ConnectionConfig,
+    config: ConnectionConfig,
+    signal: AbortSignal,
+    verify?: VerifyServer,
+    phase = (value: "switching" | "reconnecting" | "connected") =>
+      this.state(value),
+  ) {
+    if (!this.adapter.guardReplacement)
+      throw new NetworkError(
+        "config",
+        "Для замены TUN этого ядра сначала отключите VPN. Работающее подключение сохранено",
+      );
+    phase("switching");
+    this.unblockTraffic = await this.adapter.guardReplacement(signal);
+    phase("switching");
+    signal.throwIfAborted();
+    await this.release();
+    phase("switching");
+    let rejected: string | undefined;
+    try {
+      await this.connect(config, signal, verify);
+      this.sessionExit?.signal.throwIfAborted();
+    } catch (error) {
+      signal.throwIfAborted();
+      if (this.sessionExit?.signal.aborted) await this.release();
+      if (this.session) throw error;
+      phase("reconnecting");
+      try {
+        await this.connect(previous, signal, verify);
+        this.sessionExit?.signal.throwIfAborted();
+      } catch {
+        signal.throwIfAborted();
+        throw new NetworkError(
+          "rollback",
+          "Предыдущий VPN не восстановлен. Временная блокировка трафика действует",
+        );
+      }
+      rejected = scrub(errorMessage(error));
+    }
+    await this.removeGuard();
+    signal.throwIfAborted();
+    this.sessionExit?.signal.throwIfAborted();
+    phase("connected");
+    if (rejected !== undefined)
+      throw new NetworkError(
+        "config",
+        "Изменения отклонены. Предыдущее подключение восстановлено. " +
+          rejected,
+      );
+  }
+
+  start(
+    read: () => ConnectionConfig,
+    replace = false,
+    validate?: (config: ConnectionConfig, signal: AbortSignal) => Promise<void>,
+    prepare?: (
+      config: ConnectionConfig,
+      signal: AbortSignal,
+    ) => Promise<ConnectionConfig>,
+  ) {
+    if (
+      this.operation ||
+      this.stopping ||
+      this.probe ||
+      this.unblockTraffic ||
+      (this.session && (!replace || this.phase !== "connected"))
+    )
+      return Promise.reject(
+        new NetworkError("busy", "Дождитесь окончания операции"),
+      );
+    const control = new AbortController();
+    this.operation = control;
+    return this.queue.run(async () => {
+      const previous =
+        this.phase === "connected" ? this.lastWorking : undefined;
+      try {
+        control.signal.throwIfAborted();
+        let config = structuredClone(read());
+        if (prepare) config = await prepare(config, control.signal);
+        if (previous) {
+          const change =
+            this.adapter.classifyChange?.(previous, config) ?? "config";
+          if (change === "none") {
+            await this.remember(
+              config,
+              AbortSignal.any([control.signal, this.sessionExit!.signal]),
+            );
+            return;
+          }
+          if (change === "api")
+            throw new NetworkError(
+              "config",
+              "Выберите сервер в списке для применения через Selector",
+            );
+          if (validate) await validate(config, control.signal);
+          else
+            await this.adapter.check?.(
+              config.binary,
+              config.options,
+              control.signal,
+            );
+          if (previous.binary === config.binary && this.session?.applyPolicy) {
+            const live = AbortSignal.any([
+              control.signal,
+              this.sessionExit!.signal,
+            ]);
+            try {
+              const undo = await this.session.applyPolicy(config.options, live);
+              if (undo) {
+                try {
+                  await this.remember(config, live);
+                } catch (error) {
+                  await undo();
+                  throw error;
+                }
+                this.state("connected");
+                return;
+              }
+            } catch (error) {
+              if (error instanceof NetworkError && error.code === "rollback") {
+                await this.release();
+                this.state("error", {
+                  code: "rollback",
+                  message: error.message,
+                });
+              }
+              throw error;
             }
           }
-          if (exit === null) throw Error("Не удалось остановить VPN-ядро");
-          await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-        },
-      };
-      for (let i = 0; i < 40; i++) {
-        if (exit !== null) throw Error(`Ядро завершилось: ${stderr || exit}`);
+          return await this.replace(previous, config, control.signal);
+        }
+        if (validate) await validate(config, control.signal);
+        control.signal.throwIfAborted();
+        this.state("connecting");
+        await this.release();
         try {
-          await api(controller, secret, "/version", 300);
-          await sleep(350);
-          if (exit !== null) throw Error("Ядро завершилось");
-          return handle;
-        } catch {
-          await sleep(200);
+          await this.connect(config, control.signal);
+        } catch (error) {
+          if (
+            !config.options.routing &&
+            !control.signal.aborted &&
+            !this.session &&
+            (await this.history?.restoreSettings())
+          )
+            throw new NetworkError(
+              "config",
+              "Подключение не удалось. Восстановлены настройки последней рабочей конфигурации",
+            );
+          throw error;
         }
+      } catch (error) {
+        if (
+          !control.signal.aborted &&
+          this.phase === "switching" &&
+          this.sessionExit &&
+          !this.sessionExit.signal.aborted &&
+          !this.unblockTraffic
+        )
+          this.state("connected");
+        if (!control.signal.aborted && this.phase !== "connected") {
+          const code = error instanceof NetworkError ? error.code : "startup";
+          this.state("error", { code, message: scrub(errorMessage(error)) });
+        }
+        throw error;
+      } finally {
+        this.operation = undefined;
       }
-      throw Error(
-        `Ядро не готово. ${stderr || "Проверьте права TUN и занятые интерфейсы"}`,
-      );
-    } catch (e) {
-      if (child && exit === null) {
-        child.kill();
-        await sleep(300);
-        if (exit === null) child.kill("SIGKILL");
-      }
-      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-      throw e;
-    }
+    });
   }
-  async start(bin: string, params: ConfigOptions) {
+
+  switchServer(
+    id: string,
+    mode: SwitchMode,
+    prepare?: SwitchRequest["prepare"],
+  ): Promise<void> {
     if (
-      this.current ||
-      this.pending ||
-      (this.phase !== "idle" && this.phase !== "error")
+      this.stopping ||
+      (!this.switchQueue && (this.operation || this.phase !== "connected"))
     )
-      throw Error("Дождитесь окончания операции");
-    if (this.probe) throw Error("Дождитесь проверки серверов");
-    const epoch = ++this.epoch;
-    this.state("connecting");
-    try {
-      this.pending = this.launch(bin, params, true);
-      const h = await this.pending;
-      this.pending = null;
-      if (epoch !== this.epoch) {
-        await h.stop();
+      return Promise.reject(
+        new NetworkError("busy", "Дождитесь окончания операции"),
+      );
+    if (
+      id !== this.lastWorking?.options.selectedId &&
+      !this.session?.selector?.ids.includes(id) &&
+      !(prepare && this.adapter.guardReplacement && this.adapter.check)
+    )
+      return Promise.reject(
+        new NetworkError(
+          "config",
+          "Сервер отсутствует в текущем Selector. Работающее подключение сохранено",
+        ),
+      );
+
+    return new Promise<void>((resolve, reject) => {
+      const request = { id, mode, prepare, resolve, reject };
+      if (this.switchQueue) {
+        this.switchQueue.pending?.resolve();
+        this.switchQueue.pending = request;
         return;
       }
-      this.current = h;
-      h.done.then(async () => {
-        await h.stop();
-        if (this.current === h) {
-          this.current = null;
-          this.state("error", { message: "VPN-ядро остановилось" });
-        }
-      });
-      this.state("connected", {
-        selectedId: params.selectedId,
-        startedAt: Date.now(),
-      });
-    } catch (e) {
-      this.pending = null;
-      if (epoch === this.epoch)
-        this.state("error", { message: scrub(errorMessage(e)) });
-      throw e;
-    }
+      const batch = { pending: request } as NonNullable<
+        CoreManager["switchQueue"]
+      >;
+      const control = new AbortController();
+      this.operation = control;
+      this.switchQueue = batch;
+      void this.drainSwitches(batch, control);
+    });
   }
-  async stop() {
-    ++this.epoch;
-    let h = this.current;
-    this.current = null;
-    this.state("disconnecting");
-    try {
-      if (this.pending) {
-        const p = this.pending;
-        h = await p.catch(() => null);
-      }
-      if (h) await h.stop();
-      this.state("idle");
-    } catch (e) {
-      this.current = h;
-      this.state(h ? "connected" : "error", {
-        message: errorMessage(e),
-        startedAt: Date.now(),
-      });
-      throw e;
-    }
-  }
-  async ping(
-    bin: string,
-    profiles: StoredProfile[],
-    onResult: (r: Ping) => void,
+
+  private async drainSwitches(
+    batch: NonNullable<CoreManager["switchQueue"]>,
+    control: AbortController,
   ) {
-    if (this.probe) throw Error("Проверка уже запущена");
-    if (["connecting", "disconnecting"].includes(this.phase) || this.current)
-      throw Error("Для независимой проверки сначала отключите VPN");
-    let cancelled = false,
-      h: Awaited<ReturnType<Core["launch"]>> | null = null,
-      finish!: () => void;
-    const finished = new Promise<void>((r) => (finish = r));
-    const results: Ping[] = [];
-    const report = (r: Ping) => {
-      if (!cancelled) {
-        results.push(r);
-        onResult(r);
-      }
-    };
-    this.probe = {
-      cancel: async () => {
-        cancelled = true;
-        if (h) await h.stop().catch(() => {});
-        await finished;
-      },
-    };
-    const batch = async (group: StoredProfile[]): Promise<void> => {
-      if (cancelled) return;
-      try {
-        h = await this.launch(
-          bin,
-          { profiles: group, selectedId: group[0].id },
-          false,
-        );
-      } catch (e) {
-        if (cancelled) return;
-        if (group.length > 1) {
-          for (const p of group) await batch([p]);
-        } else
-          report({ id: group[0].id, ms: null, error: scrub(errorMessage(e)) });
-        return;
-      }
-      const handle = h;
-      try {
-        let idx = 0;
-        await Promise.all(
-          Array.from({ length: Math.min(4, group.length) }, async () => {
-            while (!cancelled && idx < group.length) {
-              const p = group[idx++];
-              report(await delay(handle.controller, handle.secret, p.id));
-            }
-          }),
-        );
-      } finally {
-        await h.stop();
-        h = null;
-      }
-    };
-    const stopRemaining = async () => {
-      if (h) await h.stop();
-    };
     try {
-      for (let i = 0; i < profiles.length && !cancelled; i += 12)
-        await batch(profiles.slice(i, i + 12));
-      return results;
-    } finally {
-      try {
-        await stopRemaining();
-      } finally {
-        this.probe = null;
-        finish();
+      // Collapse clicks before entering the shared queue. Settings writes may
+      // run during this window, while a second network operation cannot start.
+      this.reportSwitch(batch.pending!, "queued");
+      await sleep(20, undefined, { signal: control.signal });
+      while (batch.pending) {
+        const settle = await this.queue.run(async () => {
+          control.signal.throwIfAborted();
+          const next = batch.pending!;
+          batch.pending = undefined;
+          try {
+            await this.switchOnce(next, control.signal);
+            return next.resolve;
+          } catch (error) {
+            return () => next.reject(error);
+          }
+        });
+        settle();
+        if (this.phase === "error")
+          throw new NetworkError("rollback", "Текущий сервер не подтверждён");
       }
+    } catch (error) {
+      batch.pending?.reject(control.signal.reason ?? error);
+    } finally {
+      this.switchQueue = undefined;
+      this.operation = undefined;
     }
   }
 
-  async shutdown() {
-    if (this.probe) await this.probe.cancel();
-    await this.stop();
+  private reportSwitch(
+    { id, mode }: SwitchRequest,
+    stage: ServerSwitch["stage"],
+    metrics: ServerSwitch["metrics"] = {
+      commandMs: null,
+      routeReadyMs: null,
+      firstRequestMs: null,
+      closedConnections: null,
+    },
+    extra: Omit<State, "phase" | "serverSwitch"> = {},
+  ) {
+    const phase =
+      stage === "done" || stage === "unchanged" || stage === "failed"
+        ? extra.code === "rollback" ||
+          !this.sessionExit ||
+          this.sessionExit.signal.aborted
+          ? "error"
+          : "connected"
+        : "switching";
+    this.state(phase, {
+      ...extra,
+      serverSwitch: { targetId: id, mode, stage, metrics: { ...metrics } },
+    });
+  }
+
+  private async switchOnce(request: SwitchRequest, cancel: AbortSignal) {
+    const selector = this.session?.selector;
+    const lifetime = this.sessionExit?.signal;
+    const previous = this.lastWorking;
+    if (!previous || !lifetime)
+      throw new NetworkError("crash", "VPN-сессия завершилась");
+    const signal = AbortSignal.any([cancel, lifetime]);
+    const { id, mode } = request;
+    const previousId = previous.options.selectedId;
+    if (id === previousId) {
+      signal.throwIfAborted();
+      this.reportSwitch(request, "unchanged");
+      return;
+    }
+    if (!selector?.ids.includes(id)) {
+      signal.throwIfAborted();
+      await this.switchByRestart(request, previous, cancel);
+      return;
+    }
+    const start = performance.now();
+    const metrics: ServerSwitch["metrics"] = {
+      commandMs: null,
+      routeReadyMs: null,
+      firstRequestMs: null,
+      closedConnections: null,
+    };
+    const report = (
+      stage: ServerSwitch["stage"],
+      extra?: Omit<State, "phase">,
+    ) => this.reportSwitch(request, stage, metrics, extra);
+    const sample = async (required = false) => {
+      try {
+        return await selector.connections(signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (required) throw error;
+      }
+    };
+    let mayHaveChanged = false;
+    let before: Set<string> | undefined;
+    try {
+      signal.throwIfAborted();
+      report("checking");
+      if (mode === "preserve") await selector.verify(id, signal);
+      before = await sample(mode === "force");
+      report("selecting");
+      mayHaveChanged = true;
+      const commandStart = performance.now();
+      await selector.select(id, signal);
+      metrics.commandMs = performance.now() - commandStart;
+      if ((await selector.current(signal)) !== id)
+        throw Error("Ядро не подтвердило новый выход");
+      metrics.routeReadyMs = performance.now() - start;
+      report("verifying");
+      await selector.verify(null, signal);
+      metrics.firstRequestMs = performance.now() - start;
+      const next = {
+        ...previous,
+        options: { ...previous.options, selectedId: id },
+      };
+      signal.throwIfAborted();
+      let closing: Set<string> | undefined;
+      if (mode === "force") {
+        report("closing");
+        const remaining = await sample(true);
+        closing = await selector.connections(signal, id);
+        for (const connection of before ?? []) {
+          if (remaining?.has(connection)) closing.add(connection);
+        }
+        await selector.closeConnections(closing, signal);
+        for (const connection of closing) before?.add(connection);
+      }
+      let after = before && (await sample(mode === "force"));
+      // L3 flow deletion can complete on the data plane after DELETE returns.
+      for (
+        let attempt = 0;
+        closing && after && [...closing].some((id) => after!.has(id));
+        attempt++
+      ) {
+        if (attempt === 4)
+          throw Error("Ядро не подтвердило завершение прежних соединений");
+        await sleep(20, undefined, { signal });
+        after = await sample(true);
+      }
+      if (before && after)
+        metrics.closedConnections = [...before].filter(
+          (connection) => !after.has(connection),
+        ).length;
+      signal.throwIfAborted();
+      await this.remember(next, signal);
+      report("done");
+    } catch (error) {
+      try {
+        if (mayHaveChanged && !signal.aborted) {
+          report("rolling-back");
+          await selector.select(previousId, signal);
+          if ((await selector.current(signal)) !== previousId)
+            throw Error("Ядро не подтвердило восстановленный выход");
+          const after = before && (await sample());
+          if (before && after)
+            metrics.closedConnections = [...before].filter(
+              (connection) => !after.has(connection),
+            ).length;
+        }
+      } catch {
+        if (!signal.aborted) {
+          const message =
+            "Ядро не подтвердило восстановление предыдущего сервера";
+          report("failed", { code: "rollback", message });
+          throw new NetworkError("rollback", message);
+        }
+      }
+      signal.throwIfAborted();
+      const message = mayHaveChanged
+        ? "Переключение не удалось. Предыдущий сервер восстановлен"
+        : "Проверка перед переключением не пройдена. Текущий сервер сохранён";
+      const code = error instanceof NetworkError ? error.code : "config";
+      report("failed", { code, message });
+      throw new NetworkError(code, message);
+    }
+  }
+
+  private async switchByRestart(
+    request: SwitchRequest,
+    previous: ConnectionConfig,
+    signal: AbortSignal,
+  ) {
+    const start = performance.now();
+    const metrics: ServerSwitch["metrics"] = {
+      commandMs: null,
+      routeReadyMs: null,
+      firstRequestMs: null,
+      closedConnections: null,
+    };
+    const report = (
+      stage: ServerSwitch["stage"],
+      extra?: Omit<State, "phase">,
+    ) => this.reportSwitch(request, stage, metrics, extra);
+    try {
+      if (!request.prepare || !this.adapter.check)
+        throw new NetworkError(
+          "config",
+          "Ядро не поддерживает защищённую замену конфигурации",
+        );
+      report("checking");
+      const config = await request.prepare(signal);
+      await this.adapter.check(config.binary, config.options, signal);
+      const sampled = await this.session?.selector
+        ?.connections(signal)
+        .catch(() => undefined);
+      signal.throwIfAborted();
+      await this.replace(
+        previous,
+        config,
+        signal,
+        async (handle, id, live) => {
+          if (id === request.id) {
+            metrics.routeReadyMs = performance.now() - start;
+            if (sampled) metrics.closedConnections = sampled.size;
+            report("verifying");
+          }
+          if (handle.selector) await handle.selector.verify(null, live);
+          else if ((await handle.measure(id, live)).ms === null)
+            throw new NetworkError(
+              "config",
+              "Нет HTTPS-ответа через проверяемый сервер",
+            );
+          if (id === request.id)
+            metrics.firstRequestMs = performance.now() - start;
+        },
+        (phase) => {
+          if (phase === "switching") report("restarting");
+          if (phase === "reconnecting") report("rolling-back");
+        },
+      );
+      signal.throwIfAborted();
+      report("done");
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = this.unblockTraffic
+        ? "rollback"
+        : error instanceof NetworkError
+          ? error.code
+          : "config";
+      report("failed", { code, message: scrub(errorMessage(error)) });
+      throw error;
+    }
+  }
+
+  stop() {
+    if (this.stopping) return this.stopping;
+    this.operation?.abort(new NetworkError("cancelled", "Операция отменена"));
+    void this.probe?.cancel().catch(() => {});
+    this.stopping = this.queue.run(async () => {
+      this.state("disconnecting");
+      try {
+        await this.release();
+        await this.removeGuard();
+        this.lastWorking = undefined;
+        this.state("disconnected");
+      } catch (error) {
+        this.state("error", {
+          code: "startup",
+          message: scrub(errorMessage(error)),
+        });
+        throw error;
+      } finally {
+        this.stopping = undefined;
+      }
+    });
+    return this.stopping;
+  }
+
+  ping(
+    binary: string,
+    profiles: StoredProfile[],
+    onResult: (result: Ping) => void,
+    probeBinary?: (group: StoredProfile[]) => string,
+  ) {
+    if (this.active || this.probe)
+      return Promise.reject(
+        new NetworkError("busy", "Сначала отключите VPN и завершите проверки"),
+      );
+    const control = new AbortController();
+    const pending = this.queue.run(async () => {
+      try {
+        return await measureLatency(
+          profiles,
+          control.signal,
+          async (group) => {
+            const options = { profiles: group, selectedId: group[0].id };
+            this.session = await this.adapter.launch(
+              probeBinary?.(group) ?? binary,
+              options,
+              false,
+              control.signal,
+            );
+            return this.session;
+          },
+          () => this.release(),
+          onResult,
+        );
+      } finally {
+        this.probe = undefined;
+      }
+    });
+    this.probe = {
+      cancel: async () => {
+        control.abort();
+        await pending;
+      },
+    };
+    return pending;
   }
 }
-export { Core, version, run, scrub };

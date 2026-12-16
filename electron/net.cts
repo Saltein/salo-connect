@@ -1,11 +1,26 @@
-import { errorMessage } from "./errors";
+import { subscriptionTraffic } from "./traffic-service.cjs";
+import { errorMessage, NetworkError } from "./errors";
 import net from "node:net";
 import { parseSubscription } from "./subscription.cjs";
-async function fetchBounded(
+async function fetchBytes(
   url: string,
-  { headers = {}, max = 8_000_000, timeout = 20000, httpsOnly = true } = {},
+  {
+    headers = {},
+    max = 8_000_000,
+    timeout = 20000,
+    httpsOnly = true,
+    signal: cancel,
+  }: {
+    headers?: Record<string, string>;
+    max?: number;
+    timeout?: number;
+    httpsOnly?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ) {
-  const signal = AbortSignal.timeout(timeout);
+  const signal = cancel
+    ? AbortSignal.any([cancel, AbortSignal.timeout(timeout)])
+    : AbortSignal.timeout(timeout);
   let current = new URL(url);
   for (let i = 0; i < 5; i++) {
     if (
@@ -47,32 +62,41 @@ async function fetchBounded(
     } finally {
       await reader.cancel().catch(() => {});
     }
-    return { body: Buffer.concat(chunks).toString("utf8"), headers: r.headers };
+    return { body: Buffer.concat(chunks), headers: r.headers };
   }
   throw Error("Слишком много перенаправлений");
 }
-async function downloadSubscription(url: string) {
+async function fetchBounded(
+  url: string,
+  options?: Parameters<typeof fetchBytes>[1],
+) {
+  const { body, headers } = await fetchBytes(url, options);
+  return { body: body.toString("utf8"), headers };
+}
+async function downloadSubscription(url: string, signal?: AbortSignal) {
   let last;
-  for (const ua of ["v2rayN/7.0", "sing-box/1.14", "ClashMeta/1.19"]) {
+  const endpoint = new URL(url);
+  const clients = ["v2rayN/7.0", "sing-box/1.14", "ClashMeta/1.19"];
+  const happ = "Happ/1.0 (salo.connect)";
+  if (
+    endpoint.origin === "https://ru.easygosub.com" &&
+    /^\/subhapp\/[^/]+\/?$/.test(endpoint.pathname)
+  )
+    clients.unshift(happ);
+  else clients.push(happ);
+  for (const ua of clients) {
     try {
       const r = await fetchBounded(url, {
+        signal,
         headers: { "User-Agent": ua, Accept: "*/*" },
       });
       const parsed = parseSubscription(r.body);
-      const info: Record<string, number> = {};
-      for (const item of (r.headers.get("subscription-userinfo") || "").split(
-        ";",
-      )) {
-        const [key, value] = item.trim().split("=");
-        if (
-          ["upload", "download", "total", "expire"].includes(key) &&
-          /^\d+$/.test(value || "")
-        )
-          info[key] = Number(value);
-      }
+      const info = subscriptionTraffic(r.headers);
       return { ...parsed, info };
     } catch (e) {
+      signal?.throwIfAborted();
       last = e;
+      if (e instanceof NetworkError && e.code === "incompatible") throw e;
       if (/^HTTP (401|403|404|429)/.test(errorMessage(e))) break;
     }
   }
@@ -93,15 +117,37 @@ async function api(
   secret: string,
   endpoint: string,
   timeout = 2000,
+  signal?: AbortSignal,
+  request?: { method: "PUT" | "DELETE"; body?: object },
 ) {
   const r = await fetch(`http://${controller}${endpoint}`, {
-    headers: { Authorization: `Bearer ${secret}` },
-    signal: AbortSignal.timeout(timeout),
+    method: request?.method,
+    body:
+      request?.body === undefined ? undefined : JSON.stringify(request.body),
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      ...(request?.body === undefined
+        ? {}
+        : { "Content-Type": "application/json" }),
+    },
+    redirect: "error",
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+      : AbortSignal.timeout(timeout),
   });
-  if (!r.ok) throw Error(`Core API: HTTP ${r.status}`);
-  return r.json() as Promise<{ delay: number }>;
+  if (!r.ok) {
+    await r.body?.cancel();
+    throw Error(`Core API: HTTP ${r.status}`);
+  }
+  if (r.status === 204) return null;
+  return r.json() as Promise<unknown>;
 }
-async function delay(controller: string, secret: string, id: string) {
+async function delay(
+  controller: string,
+  secret: string,
+  id: string,
+  signal?: AbortSignal,
+) {
   try {
     const target = encodeURIComponent(`node-${id}`),
       url = encodeURIComponent("https://www.gstatic.com/generate_204");
@@ -110,11 +156,20 @@ async function delay(controller: string, secret: string, id: string) {
       secret,
       `/proxies/${target}/delay?timeout=8000&url=${url}`,
       10000,
+      signal,
     );
-    if (!Number.isFinite(r.delay) || r.delay < 0) throw Error("Нет задержки");
+    if (
+      !r ||
+      typeof r !== "object" ||
+      !("delay" in r) ||
+      typeof r.delay !== "number" ||
+      !Number.isFinite(r.delay) ||
+      r.delay < 0
+    )
+      throw Error("Нет задержки");
     return { id, ms: r.delay, error: null };
   } catch {
     return { id, ms: null, error: "Нет ответа через прокси" };
   }
 }
-export { downloadSubscription, freePort, api, delay, fetchBounded };
+export { downloadSubscription, freePort, api, delay, fetchBytes, fetchBounded };

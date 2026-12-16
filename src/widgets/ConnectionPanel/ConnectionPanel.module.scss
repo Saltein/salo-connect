@@ -19,11 +19,24 @@
   display: grid;
   justify-items: start;
   align-content: space-between;
-  gap: 24px;
-  min-height: 390px;
-  padding: clamp(20px, 3vw, 36px);
+  gap: 12px;
+  min-height: 0;
+  padding: 18px;
   border-radius: 22px;
   background: var(--teal);
+}
+
+@media (max-height: 780px) {
+  .hero {
+    min-height: 0;
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .hero .hero-mark {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 .hero .status {
@@ -31,14 +44,14 @@
 }
 
 .hero-mark {
-  width: 68px;
-  height: 68px;
+  width: 46px;
+  height: 46px;
   border-radius: 20px;
   background: var(--surface);
 }
 
 .hero h1 {
-  font-size: clamp(28px, 3.5vw, 42px);
+  font-size: clamp(26px, 3vw, 34px);
   letter-spacing: -0.055em;
 }
 .hero p {
@@ -47,7 +60,7 @@
   overflow-wrap: anywhere;
 }
 .hero .connect {
-  margin-top: 22px;
+  margin-top: 12px;
   background: var(--surface);
 }
 .hero .connect:hover:not(:disabled) {
@@ -76,7 +89,7 @@
   flex-wrap: wrap;
   gap: 12px 24px;
   width: 100%;
-  padding-top: 15px;
+  padding-top: 10px;
   border-top: 1px solid color-mix(in srgb, var(--teal-ink) 26%, transparent);
 }
 

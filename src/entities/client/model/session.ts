@@ -2,12 +2,14 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { useDispatch, useSelector } from "react-redux";
 import type { Notice, Ping, Preferences } from "@/shared/api/contracts";
 interface Session {
+  demoIds: string[];
   pending: string[];
   notice: Notice | null;
   logs: string[];
   pings: Record<string, Ping>;
 }
 const initialState: Session = {
+  demoIds: [],
   pending: [],
   notice: null,
   logs: [],
@@ -17,6 +19,15 @@ export const session = createSlice({
   name: "session",
   initialState,
   reducers: {
+    addDemo(state, action: PayloadAction<string>) {
+      state.demoIds.push(action.payload);
+    },
+    clearDemos(state) {
+      state.demoIds = [];
+    },
+    removeDemo(state, action: PayloadAction<string>) {
+      state.demoIds = state.demoIds.filter((id) => id !== action.payload);
+    },
     started(state, action: PayloadAction<string>) {
       state.pending.push(action.payload);
     },
@@ -69,13 +80,27 @@ export function useCommands() {
         );
       return result;
     } catch (error) {
+      const message = (
+        error instanceof Error ? error.message : String(error)
+      ).replace(/^Error invoking remote method '[^']+': Error: /, "");
+      const codes: readonly NonNullable<Notice["code"]>[] = [
+        "busy",
+        "cancelled",
+        "incompatible",
+        "config",
+        "startup",
+        "crash",
+        "storage",
+        "rollback",
+      ];
+      const code = codes.find((value) =>
+        message.startsWith("[" + value + "] "),
+      );
       dispatch(
         session.actions.notice({
           type: "error",
-          text: (error instanceof Error
-            ? error.message
-            : String(error)
-          ).replace(/^Error invoking remote method '[^']+': Error: /, ""),
+          code,
+          text: code ? message.slice(code.length + 3) : message,
         }),
       );
       return null;

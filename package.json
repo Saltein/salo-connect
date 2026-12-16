@@ -1,6 +1,6 @@
 {
-  "name": "quattro-desktop-client",
-  "version": "1.0.0",
+  "name": "salo.connect",
+  "version": "1.1.0",
   "private": true,
   "description": "Independent desktop client for VPN subscriptions",
   "main": ".compiled/electron/main.cjs",
@@ -9,11 +9,15 @@
     "start": "npm run build && electron .",
     "build": "tsc && npm run build:desktop && vite build",
     "test": "npm run build:desktop && node --test .compiled/tests/*.test.cjs",
+    "test:routing-core": "npm run build:desktop && node --test .compiled/tests/routing-core.integration.cjs",
     "dist": "npm run build && electron-builder",
-    "dist:win": "npm run build && electron-builder --win nsis",
+    "dist:win": "npm run build && node .compiled/scripts/dist-win.cjs",
     "dist:linux": "npm run build && electron-builder --linux AppImage deb",
     "build:desktop": "tsc -p tsconfig.desktop.json",
-    "typecheck": "tsc && tsc -p tsconfig.desktop.json --noEmit"
+    "typecheck": "tsc && tsc -p tsconfig.desktop.json --noEmit",
+    "test:xray-core": "npm run build:desktop && node --test .compiled/tests/xray.integration.cjs",
+    "test:switch-core": "npm run build:desktop && node --test .compiled/tests/switch-core.integration.cjs",
+    "bench:switch-core": "npm run build:desktop && node .compiled/scripts/bench-switch.cjs"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.16.0",
@@ -35,10 +39,14 @@
     "vite": "^6.4.0"
   },
   "build": {
-    "appId": "local.quattro.desktop",
+    "appId": "local.salo.connect",
+    "nsis": {
+      "guid": "d578b21e-3db8-55e2-9acc-d93361ae688b"
+    },
     "productName": "salo.connect",
     "files": [
       ".compiled/electron/**/*",
+      ".compiled/src/shared/api/routing.js",
       "electron/*.png",
       "dist/**/*",
       "package.json"
@@ -48,7 +56,7 @@
     },
     "win": {
       "target": "nsis",
-      "icon": "electron/icon.png",
+      "icon": "electron/desktop-icon.png",
       "requestedExecutionLevel": "requireAdministrator"
     },
     "linux": {
@@ -57,7 +65,7 @@
         "deb"
       ],
       "category": "Network",
-      "icon": "electron/icon.png"
+      "icon": "electron/desktop-icon.png"
     }
   }
 }

@@ -1,12 +1,13 @@
 import { useState, useEffect } from "react";
 import { useDispatch } from "react-redux";
 import { clientApi, useSession, session } from "@/entities/client";
-import { Icon } from "@/shared/ui/Icon";
+import { Toast } from "@/shared/ui/Toast";
 import { Brand } from "@/shared/ui/Brand";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { RoutingPage } from "@/pages/RoutingPage";
 import { LogPage } from "@/pages/LogPage";
 import { ConnectionPage } from "@/pages/ConnectionPage";
+import { NetworkMonitor } from "@/pages/NetworkMonitor/NetworkMonitor";
 import { Navigation } from "@/widgets/Navigation";
 
 import s from "./App.module.scss";
@@ -25,51 +26,63 @@ export function App() {
   }, [dispatch]);
   if (!data)
     return (
-      <div className={s.loading}>
-        <Brand />
-        <p>{error ? String(error) : "Загрузка настроек…"}</p>
+      <div className={s.shell}>
+        <Navigation tab={tab} setTab={setTab} />
+        <div className={s.loading}>
+          <Brand />
+          <p>{error ? String(error) : "Загрузка настроек…"}</p>
+        </div>
       </div>
     );
   return (
-    <div>
+    <div className={s.shell}>
       <Navigation tab={tab} setTab={setTab} />
-      <main>
-        {" "}
+      <main className={tab === "home" ? s.home : undefined}>
         {tab !== "home" && (
           <h1 className={s["page-title"]}>
             {
-              { apps: "Маршрутизация", settings: "Настройки", logs: "Журнал" }[
-                tab
-              ]
+              {
+                monitor: "Network Monitor",
+                apps: "Маршрутизация",
+                settings: "Настройки",
+                logs: "Журнал",
+              }[tab]
             }
           </h1>
         )}
-        {data.loadingError && (
-          <div className={s.notice + " " + s.error}>{data.loadingError}</div>
-        )}
-        {data.state.message && (
-          <div className={s.notice + " " + s.error}>{data.state.message}</div>
-        )}
-        {notice && (
-          <div className={s.notice + " " + (s[notice.type] ?? "")}>
-            <span>{notice.text}</span>
-            <button
-              aria-label="Закрыть уведомление"
-              onClick={() => dispatch(session.actions.notice(null))}
-            >
-              <Icon name="close" size={15} />
-            </button>
-          </div>
-        )}
-        <div hidden={tab !== "home"}>
+        <div className={s.dashboard} hidden={tab !== "home"}>
           <ConnectionPage data={data} setTab={setTab} />
         </div>
         <div hidden={tab !== "apps"}>
           <RoutingPage data={data} />
         </div>
         {tab === "settings" && <SettingsPage data={data} />}
+        {tab === "monitor" && <NetworkMonitor data={data} />}
         {tab === "logs" && <LogPage />}
       </main>
+      <aside className={s.notifications} aria-label="Уведомления">
+        {data.loadingError && (
+          <Toast
+            key={`load-${data.loadingError}`}
+            text={data.loadingError}
+            error
+          />
+        )}
+        {data.state.message && (
+          <Toast
+            key={`state-${data.state.message}`}
+            text={data.state.message}
+            error
+          />
+        )}
+        {notice && (
+          <Toast
+            text={notice.text}
+            error={notice.type === "error"}
+            onDismiss={() => dispatch(session.actions.notice(null))}
+          />
+        )}
+      </aside>
     </div>
   );
 }

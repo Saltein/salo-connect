@@ -6,7 +6,7 @@ const icons: Record<string, string> = {
   settings:
     "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2",
   refresh:
-    "M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 14-2l1 6M4 12l1 6a8 8 0 0 0 14-2",
+    "M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4M4 12a8 8 0 0 0 2.34 5.66M4 20v-4h4",
   pulse: "M2 12h5l3-7 4 14 3-7h5",
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
   plus: "M12 5v14M5 12h14",
@@ -15,7 +15,10 @@ const icons: Record<string, string> = {
   terminal: "m4 6 6 6-6 6M13 18h7",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5",
   close: "m6 6 12 12M18 6 6 18",
-  link: "M10 14 14 10M8 16l-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M14 8l2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0",
+  minimize: "M5 12h14",
+  maximize: "M5 5h14v14H5z",
+  restore: "M9 5h10v10M5 9h10v10H5z",
+  link: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
 };
 import s from "./Icon.module.scss";
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {

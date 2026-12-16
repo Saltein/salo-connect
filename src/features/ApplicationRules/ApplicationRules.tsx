@@ -1,4 +1,4 @@
-import { isConnectionActive } from "@/entities/client";
+import { canEditSimpleRouting } from "@/entities/client";
 import { Panel } from "@/shared/ui/Panel";
 import { Button } from "@/shared/ui/Button";
 import { useState } from "react";
@@ -9,7 +9,7 @@ import { Icon } from "@/shared/ui/Icon";
 import s from "./ApplicationRules.module.scss";
 export function ApplicationRules({ data }: { data: Snapshot }) {
   const busy = useBusy();
-  const blocked = isConnectionActive(data.state.phase) || !!busy;
+  const blocked = !canEditSimpleRouting(data) || !!busy;
   const { patch, act } = useCommands();
   const [processes, setProcesses] = useState<string[] | null>(null),
     [processFilter, setProcessFilter] = useState(""),
@@ -17,7 +17,7 @@ export function ApplicationRules({ data }: { data: Snapshot }) {
   function mergeApps(a: AppRule[]) {
     const m = new Map(
       [...data.apps, ...a].map((x) => [
-        `${x.kind}:${x.value.toLowerCase()}`,
+        `${x.kind}:${data.platform === "win32" ? x.value.toLowerCase() : x.value}`,
         x,
       ]),
     );

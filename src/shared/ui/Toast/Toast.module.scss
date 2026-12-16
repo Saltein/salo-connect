@@ -1,0 +1,12 @@
+.toast {
+  composes: notice from "../../styles/controls.module.scss";
+  pointer-events: auto;
+  margin: 0;
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.error {
+  composes: toast;
+  color: var(--pink-ink);
+  background: var(--pink);
+}

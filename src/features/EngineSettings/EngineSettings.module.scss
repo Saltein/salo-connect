@@ -1,35 +1,108 @@
 .status {
   composes: status from "../../shared/styles/controls.module.scss";
 }
-.button-row {
-  composes: button-row from "../../shared/styles/controls.module.scss";
-}
-.hint {
-  composes: hint from "../../shared/styles/controls.module.scss";
-}
 .muted {
   composes: muted from "../../shared/styles/controls.module.scss";
+  margin: 0;
 }
-.section-title {
-  composes: section-title from "../../shared/styles/controls.module.scss";
+.heading {
+  margin-bottom: 16px;
 }
-.status.online {
+.chooser {
+  border: 0;
+  padding: 0;
+  margin: 0 0 8px;
+  min-inline-size: 0;
+}
+.chooser legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+.options,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-small);
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  padding: 8px 12px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  font-weight: 600;
+}
+.option input {
+  margin: 0;
+  accent-color: var(--focus);
+}
+.option:has(input:checked) {
+  border-color: var(--focus);
+  background: var(--teal);
+  color: var(--teal-ink);
+}
+.option:has(input:disabled) {
+  cursor: default;
+}
+.engines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: var(--gap-control);
+  margin-top: 16px;
+}
+.engine {
+  display: grid;
+  align-content: start;
+  gap: var(--gap-control);
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  border-radius: var(--radius-control);
+}
+.engines + .engine {
+  margin-top: 16px;
+}
+.engineHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.engine h3,
+.engine p {
+  margin: 0;
+}
+.ready {
   color: var(--good);
 }
-
-.path-block {
-  padding: 12px;
-  background: var(--field);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
+.problem {
+  color: var(--pink-ink);
   overflow-wrap: anywhere;
-  font:
-    12px/1.6 "Cascadia Mono",
-    Consolas,
-    monospace;
-  color: var(--ink);
 }
-
-.path-block small {
-  margin-top: 6px;
+.version {
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+.details code,
+.details small {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.details button {
+  margin: 8px 6px 0 0;
 }

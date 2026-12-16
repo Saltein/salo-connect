@@ -1,0 +1,169 @@
+.heading,
+.settings,
+.options,
+.rates {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.settings {
+  justify-content: space-between;
+}
+.heading {
+  margin-bottom: 6px;
+}
+.options {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 10px;
+  justify-content: space-between;
+}
+.options .heading {
+  margin: 0;
+}
+.cards,
+.groups,
+.filters {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.groups {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.groups h3 {
+  font-size: 14px;
+}
+.groups > div {
+  max-height: 300px;
+  overflow: auto;
+}
+.filters {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 12px 0;
+}
+.rates {
+  gap: 36px;
+  margin-top: 12px;
+}
+.rates strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 21px;
+}
+.rates > div:first-child {
+  color: var(--good);
+}
+.rates > div:last-child {
+  color: var(--pink-ink);
+}
+.chart {
+  width: 100%;
+  height: 52px;
+  margin: 6px 0;
+  fill: none;
+  stroke-width: 2;
+}
+.totals {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.totals th,
+.totals td {
+  text-align: right;
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.totals th:first-child,
+.totals td:first-child {
+  text-align: left;
+}
+.totals th {
+  color: var(--muted);
+}
+.viewport {
+  overflow: auto;
+  max-height: 350px;
+  scrollbar-color: var(--input-line) var(--field);
+}
+.grid {
+  min-width: 1510px;
+  font-size: var(--text-small);
+}
+.columns,
+.row {
+  display: grid;
+  grid-template-columns: 170px 55px 175px 150px 56px 75px 170px 125px minmax(
+      155px,
+      1fr
+    ) 150px 100px 100px;
+  align-items: center;
+  height: 34px;
+}
+.columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--field);
+  color: var(--muted);
+}
+.body {
+  position: relative;
+}
+.row {
+  position: absolute;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+}
+.row:hover {
+  background: var(--teal);
+}
+.row > span,
+.columns > b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 5px;
+}
+.row img {
+  vertical-align: middle;
+  width: 16px;
+  height: 16px;
+}
+.row button {
+  font-size: 18px;
+  padding: 0 6px;
+}
+.menu,
+.dialog {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  padding: 8px;
+  box-shadow: 0 8px 24px #0002;
+}
+.menu {
+  position: fixed;
+  z-index: 8;
+  display: grid;
+}
+.menu button {
+  text-align: left;
+  padding: 7px;
+}
+.menu button:hover {
+  background: var(--teal);
+}
+.dialog[open] {
+  display: grid;
+  gap: 14px;
+  max-width: 520px;
+  padding: 20px;
+}
+.dialog::backdrop {
+  background: #0005;
+}

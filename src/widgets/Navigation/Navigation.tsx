@@ -1,5 +1,7 @@
 import { Icon } from "@/shared/ui/Icon";
-import { Brand } from "@/shared/ui/Brand";
+import logo from "../../../electron/logo.png";
+
+import { WindowControls } from "./WindowControls";
 
 import s from "./Navigation.module.scss";
 export function Navigation({
@@ -12,11 +14,12 @@ export function Navigation({
   return (
     <header className={s.topbar}>
       <div className={s["topbar-inner"]}>
-        <Brand />
+        <img className={s.logo} src={logo} alt="salo.connect" />
         <nav className={s.navigation} aria-label="Основная навигация">
           {[
             ["home", "globe", "Подключение"],
             ["apps", "apps", "Приложения"],
+            ["monitor", "pulse", "Монитор сети"],
             ["settings", "settings", "Настройки"],
             ["logs", "terminal", "Журнал"],
           ].map(([key, icon, label]) => (
@@ -31,6 +34,7 @@ export function Navigation({
             </button>
           ))}
         </nav>
+        <WindowControls />
       </div>
     </header>
   );

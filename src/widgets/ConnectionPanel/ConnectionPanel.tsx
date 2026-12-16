@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { useBusy, useCommands, useSession } from "@/entities/client";
 import { Snapshot } from "@/shared/api/contracts";
 import { Icon } from "@/shared/ui/Icon";
-import { modes } from "@/entities/client";
+import { QuickProfilePicker } from "@/features/RoutingProfiles/QuickProfilePicker";
 
 import s from "./ConnectionPanel.module.scss";
 export function ConnectionPanel({
@@ -18,7 +18,10 @@ export function ConnectionPanel({
   const { act } = useCommands();
   const [now, setNow] = useState(Date.now);
   const phase = data.state.phase,
-    connected = phase === "connected";
+    connected = data.state.tunnelRunning ?? phase === "connected";
+  const blockedTraffic = data.state.trafficBlocked === true;
+  const canDisconnect = connected || blockedTraffic;
+  const replacing = phase === "switching" || phase === "reconnecting";
   useEffect(() => {
     if (!connected) return;
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -29,16 +32,24 @@ export function ConnectionPanel({
     ? Math.max(0, Math.floor((now - (data.state.startedAt ?? now)) / 1000))
     : 0;
   const connectionStatus = {
-    idle: "Отключено",
+    disconnected: "Отключено",
     connected: "Подключено",
+    switching: "Переключение…",
+    reconnecting: "Восстановление…",
     connecting: "Подключение…",
     disconnecting: "Отключение…",
     error: "Ошибка",
   }[phase];
   const connectionTitle = {
-    idle: "VPN отключён",
-    error: "VPN отключён",
+    disconnected: "VPN отключён",
+    error: blockedTraffic
+      ? "Трафик временно заблокирован"
+      : connected
+        ? "Текущий сервер не подтверждён"
+        : "VPN отключён",
     connected: "VPN подключён",
+    switching: connectionStatus,
+    reconnecting: connectionStatus,
     connecting: connectionStatus,
     disconnecting: connectionStatus,
   }[phase];
@@ -63,26 +74,34 @@ export function ConnectionPanel({
           variant="primary"
           className={s.connect}
           disabled={
-            !!busy ||
+            (!!busy &&
+              !(
+                canDisconnect &&
+                (replacing || busy === "select") &&
+                busy !== "vpn"
+              )) ||
             data.updating ||
+            (replacing && !canDisconnect) ||
             phase === "connecting" ||
             phase === "disconnecting" ||
-            (!connected && (!selected || !data.coreVersion))
+            (!canDisconnect && (!selected || !data.coreVersion))
           }
           onClick={() =>
             act("vpn", () =>
-              connected ? window.vpn.disconnect() : window.vpn.connect(),
+              canDisconnect ? window.vpn.disconnect() : window.vpn.connect(),
             )
           }
         >
           <Icon name="power" size={17} />
-          {connected
-            ? "Отключиться"
-            : phase === "connecting"
-              ? "Подключение…"
-              : phase === "disconnecting"
-                ? "Отключение…"
-                : "Подключиться"}
+          {blockedTraffic && !connected && phase === "error"
+            ? "Снять блокировку"
+            : canDisconnect
+              ? "Отключиться"
+              : phase === "connecting"
+                ? "Подключение…"
+                : phase === "disconnecting"
+                  ? "Отключение…"
+                  : "Подключиться"}
         </Button>
         {!data.coreVersion && (
           <button
@@ -93,32 +112,67 @@ export function ConnectionPanel({
           </button>
         )}
       </div>
-      <dl className={s.metrics}>
-        <div>
-          <dt>Маршрутизация</dt>
-          <dd>{modes.find((x) => x[0] === data.mode)?.[1]}</dd>
-        </div>
-        {selected && pings[selected.id]?.ms != null && (
+      <QuickProfilePicker key={data.appliedRouting?.id ?? ""} data={data} />
+      {(connected || (selected && pings[selected.id]?.ms != null)) && (
+        <dl className={s.metrics}>
+          {selected && pings[selected.id]?.ms != null && (
+            <div>
+              <dt>Задержка</dt>
+              <dd>{pings[selected.id].ms} мс</dd>
+            </div>
+          )}
+          {connected && data.state.engine && (
+            <div>
+              <dt>Ядро</dt>
+              <dd>{data.state.engine === "xray" ? "Xray" : "sing-box"}</dd>
+            </div>
+          )}
+          {connected && (
+            <div>
+              <dt>Время сессии</dt>
+              <dd className={s["session-time"]}>
+                {[
+                  Math.floor(uptime / 3600),
+                  Math.floor(uptime / 60) % 60,
+                  uptime % 60,
+                ]
+                  .map((part) => String(part).padStart(2, "0"))
+                  .join(":")}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {data.state.serverSwitch && (
+        <dl className={s.metrics}>
+          {(
+            [
+              ["Команда Selector", "commandMs"],
+              ["Подтверждение маршрута", "routeReadyMs"],
+              ["Первый HTTPS-ответ", "firstRequestMs"],
+              ["Исчезло соединений¹", "closedConnections"],
+            ] as const
+          ).map(([label, key]) => {
+            const value = data.state.serverSwitch?.metrics[key];
+            return (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>
+                  {value == null
+                    ? "—"
+                    : key === "closedConnections"
+                      ? value
+                      : value.toFixed(1) + " мс"}
+                </dd>
+              </div>
+            );
+          })}
           <div>
-            <dt>Задержка</dt>
-            <dd>{pings[selected.id].ms} мс</dd>
+            <dt>¹ По снимкам Clash API</dt>
+            <dd>Включая обычные завершения</dd>
           </div>
-        )}
-        {connected && (
-          <div>
-            <dt>Время сессии</dt>
-            <dd className={s["session-time"]}>
-              {[
-                Math.floor(uptime / 3600),
-                Math.floor(uptime / 60) % 60,
-                uptime % 60,
-              ]
-                .map((part) => String(part).padStart(2, "0"))
-                .join(":")}
-            </dd>
-          </div>
-        )}
-      </dl>
+        </dl>
+      )}
     </section>
   );
 }

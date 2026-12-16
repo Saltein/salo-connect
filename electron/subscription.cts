@@ -1,3 +1,4 @@
+import { importNativeXray } from "./xray-native.cjs";
 import { errorMessage } from "./errors";
 import type { StoredProfile } from "./types";
 type ProviderRecord = Record<string, any>;
@@ -203,10 +204,87 @@ function parseUri(line: string) {
   switch (scheme) {
     case "vless":
       if (
-        q.get("encryption") &&
-        !["none", ""].includes(q.get("encryption") ?? "")
-      )
-        throw Error("VLESS encryption не поддерживается");
+        q.get("type") === "xhttp" ||
+        (q.get("encryption") && q.get("encryption") !== "none")
+      ) {
+        const network = q.get("type") || "tcp";
+        if (!["xhttp", "tcp", "raw"].includes(network))
+          throw Error(
+            "Для этого сочетания транспорта и VLESS encryption импортируйте нативный Xray JSON",
+          );
+        const supported = new Set([
+          "type",
+          "security",
+          "sni",
+          "fp",
+          "pbk",
+          "sid",
+          "spx",
+          "alpn",
+          "encryption",
+          "flow",
+          "mode",
+          "host",
+          "path",
+          "allowInsecure",
+          "insecure",
+        ]);
+        if ([...q.keys()].some((k) => !supported.has(k)))
+          throw Error(
+            "Неподдерживаемые параметры VLESS. Импортируйте нативный Xray JSON",
+          );
+        const security = q.get("security") || "none";
+        const t = tls(q, e.server, security);
+        if (security === "reality" && t?.alpn)
+          throw Error("ALPN не переносится в REALITY");
+        const common = {
+          serverName: t?.server_name,
+          fingerprint: t?.utls?.fingerprint,
+        };
+        const streamSettings = {
+          network,
+          security,
+          tlsSettings:
+            security === "tls" ? { ...common, alpn: t?.alpn } : undefined,
+          realitySettings:
+            security === "reality"
+              ? {
+                  ...common,
+                  password: t?.reality.public_key,
+                  shortId: t?.reality.short_id,
+                  spiderX: q.get("spx") ?? undefined,
+                }
+              : undefined,
+          xhttpSettings:
+            network === "xhttp"
+              ? {
+                  host: q.get("host") ?? undefined,
+                  path: q.get("path") || "/",
+                  mode: q.get("mode") || "auto",
+                }
+              : undefined,
+        };
+        const result = importNativeXray(
+          JSON.stringify({
+            outbounds: [
+              {
+                tag: "proxy",
+                protocol: "vless",
+                settings: {
+                  address: e.server,
+                  port: e.server_port,
+                  id: requireField(user, "uuid"),
+                  encryption: q.get("encryption") || "none",
+                  flow: q.get("flow") ?? undefined,
+                },
+                streamSettings,
+              },
+            ],
+          }),
+        );
+        result.name = String(name || "VLESS " + e.server).slice(0, 180);
+        return result;
+      }
       o = {
         type: "vless",
         ...e,
@@ -402,22 +480,66 @@ function fromSing(o: ProviderRecord) {
   );
 }
 function parseSubscription(body: string) {
+  if (body.length > 8_000_000) throw Error("Слишком большая подписка");
+  let original = body;
   let s = String(body)
     .trim()
     .replace(/^\uFEFF/, "");
+  const nativeWarnings =
+    "Импорт sing-box извлёк серверы. Маршрутизация провайдера сохранена в оригинале. Для подключения действует профиль salo.connect.";
   if (!s) throw Error("Пустая подписка");
   if (s.length > 8_000_000) throw Error("Слишком большая подписка");
+  let singSource: string | undefined;
+  let singPolicy = false;
   let entries: any[] = [],
     kind = "uri",
     warnings = [];
   if (/^[A-Za-z0-9+/_=\s-]+$/.test(s)) {
     const d = b64(s.replace(/\s/g, ""));
-    if (/:\/\/|"outbounds"|"proxies"|^\s*proxies:/m.test(d)) s = d.trim();
+    if (/:\/\/|"outbounds"|"proxies"|^\s*proxies:/m.test(d)) {
+      original = d;
+      s = d.trim();
+    }
   }
   if (s.startsWith("{") || s.startsWith("[")) {
-    const j = JSON.parse(s);
+    let j;
+    try {
+      j = JSON.parse(s);
+    } catch {
+      throw Error("Некорректный JSON подписки");
+    }
     if (Array.isArray(j) && j.every((x) => typeof x === "string")) entries = j;
-    else if (Array.isArray(j?.outbounds)) {
+    else if (
+      Array.isArray(j) &&
+      j.length &&
+      j.every(
+        (x: ProviderRecord) =>
+          Array.isArray(x?.outbounds) &&
+          x.outbounds.some((o: ProviderRecord) => o?.protocol),
+      )
+    ) {
+      if (j.length > 1000) throw Error("Слишком много документов Xray");
+      const id = createHash("sha256").update(original).digest("hex");
+      const profiles = j.map((doc: ProviderRecord) => ({
+        ...importNativeXray(JSON.stringify(doc)),
+        sourceDocument: id,
+      }));
+      return {
+        profiles,
+        warnings: [] as string[],
+        format: "xray",
+        original: { id, text: original },
+      };
+    } else if (Array.isArray(j?.outbounds)) {
+      if (j.outbounds.some((v: ProviderRecord) => v?.protocol))
+        return {
+          profiles: [importNativeXray(original)],
+          warnings: [] as string[],
+          format: "xray",
+          original: undefined,
+        };
+      singSource = createHash("sha256").update(original).digest("hex");
+      singPolicy = !!j.route && Object.keys(j.route).length > 0;
       entries = j.outbounds.filter((x: ProviderRecord) => TYPES.has(x.type));
       kind = "sing";
     } else if (Array.isArray(j?.proxies)) {
@@ -446,6 +568,11 @@ function parseSubscription(body: string) {
             ? fromClash(x)
             : fromSing(x);
       if (!ids.has(p.id)) {
+        if (singSource) {
+          p.sourceDocument = singSource;
+          p.sourceFormat = "sing";
+          p.singPolicy = singPolicy;
+        }
         profiles.push(p);
         ids.add(p.id);
       }
@@ -461,9 +588,22 @@ function parseSubscription(body: string) {
     throw Error(
       `Не найдено поддерживаемых серверов. ${warnings.slice(0, 3).join("; ")}`,
     );
-  return { profiles, warnings, format: kind };
+  return {
+    profiles,
+    warnings,
+    format: kind,
+    advisory: singPolicy ? nativeWarnings : undefined,
+    original: singSource ? { id: singSource, text: original } : undefined,
+  };
 }
-function publicProfile({ outbound, ...p }: StoredProfile) {
-  return p;
+function publicProfile({
+  id,
+  name,
+  server,
+  port,
+  type,
+  sourceId,
+}: StoredProfile) {
+  return { id, name, server, port, type, sourceId };
 }
 export { parseSubscription, parseUri, publicProfile };
