@@ -1,0 +1,130 @@
+@use "./variables";
+:root {
+  font: var(--text-body)/1.5 var(--font-ui);
+  font-synthesis: none;
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--canvas);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+:where(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+h1,
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+h1,
+h2 {
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+h1 {
+  font-size: 32px;
+}
+h2 {
+  font-size: 20px;
+}
+small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+main {
+  max-width: var(--content-width);
+  margin: auto;
+  padding: 32px clamp(18px, 4vw, 48px) 40px;
+}
+
+input:not([type="checkbox"]),
+select,
+textarea {
+  min-height: var(--control-height);
+  background: var(--field);
+  color: var(--ink);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  font-size: var(--text-control);
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 100px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+details pre {
+  overflow: auto;
+  scrollbar-color: var(--input-line) var(--field);
+}
+
+details pre {
+  padding: 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+  font:
+    12px/1.6 "Cascadia Mono",
+    Consolas,
+    monospace;
+  color: var(--ink);
+}
+details {
+  margin-top: 12px;
+  color: var(--pink-ink);
+  font-size: var(--text-small);
+}
+details pre {
+  white-space: pre-wrap;
+  max-height: 200px;
+}
+summary {
+  cursor: pointer;
+}

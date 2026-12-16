@@ -1,0 +1,36 @@
+.primary,
+.secondary,
+.danger {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--input-line);
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-size: var(--text-control);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.primary {
+  color: var(--teal-ink);
+  background: var(--teal);
+}
+.primary:hover:not(:disabled) {
+  background: var(--teal-hover);
+}
+.secondary {
+  background: var(--surface);
+}
+.secondary:hover:not(:disabled) {
+  background: var(--field);
+}
+.danger {
+  color: var(--pink-ink);
+  background: var(--pink);
+}
+.danger:hover:not(:disabled) {
+  border-color: var(--pink-ink);
+}

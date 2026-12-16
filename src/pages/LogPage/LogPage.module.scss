@@ -1,0 +1,29 @@
+.hint {
+  composes: hint from "../../shared/styles/controls.module.scss";
+}
+
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
+
+.log-view {
+  overflow: auto;
+  scrollbar-color: var(--input-line) var(--field);
+}
+
+.log-view {
+  padding: 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+  font:
+    12px/1.6 "Cascadia Mono",
+    Consolas,
+    monospace;
+  color: var(--ink);
+}
+.log-view {
+  height: min(60vh, 470px);
+  white-space: pre-wrap;
+}

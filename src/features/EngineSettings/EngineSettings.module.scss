@@ -1,0 +1,35 @@
+.status {
+  composes: status from "../../shared/styles/controls.module.scss";
+}
+.button-row {
+  composes: button-row from "../../shared/styles/controls.module.scss";
+}
+.hint {
+  composes: hint from "../../shared/styles/controls.module.scss";
+}
+.muted {
+  composes: muted from "../../shared/styles/controls.module.scss";
+}
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
+.status.online {
+  color: var(--good);
+}
+
+.path-block {
+  padding: 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+  font:
+    12px/1.6 "Cascadia Mono",
+    Consolas,
+    monospace;
+  color: var(--ink);
+}
+
+.path-block small {
+  margin-top: 6px;
+}

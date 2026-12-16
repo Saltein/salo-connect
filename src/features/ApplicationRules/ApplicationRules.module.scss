@@ -1,0 +1,103 @@
+.empty {
+  composes: empty from "../../shared/styles/controls.module.scss";
+}
+
+.icon-btn {
+  composes: icon-btn from "../../shared/styles/controls.module.scss";
+}
+
+.input-row {
+  composes: input-row from "../../shared/styles/controls.module.scss";
+}
+
+.server-icon {
+  composes: server-icon from "../../shared/styles/controls.module.scss";
+}
+
+.button-row {
+  composes: button-row from "../../shared/styles/controls.module.scss";
+}
+
+.muted {
+  composes: muted from "../../shared/styles/controls.module.scss";
+}
+
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
+
+.process-list {
+  overflow: auto;
+  scrollbar-color: var(--input-line) var(--field);
+}
+
+.app-row b,
+.app-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-row b {
+  font-size: var(--text-control);
+  font-weight: 650;
+}
+.empty.compact {
+  padding: 19px 10px;
+}
+
+.app-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.app-row > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.process-box {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 14px 0;
+}
+.process-box > input {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.process-list {
+  max-height: 230px;
+}
+.process {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-control);
+  width: 100%;
+  padding: 9px 8px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: var(--text-small);
+}
+.process:hover {
+  background: var(--teal);
+}
+.process span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 520px) {
+  .input-row {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .input-row input {
+    flex-basis: 100%;
+  }
+}

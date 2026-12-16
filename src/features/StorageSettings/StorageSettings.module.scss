@@ -1,0 +1,11 @@
+.button-row {
+  composes: button-row from "../../shared/styles/controls.module.scss";
+}
+
+.muted {
+  composes: muted from "../../shared/styles/controls.module.scss";
+}
+
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}

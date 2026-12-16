@@ -1,0 +1,67 @@
+.empty {
+  composes: empty from "../../shared/styles/controls.module.scss";
+}
+
+.notice {
+  composes: notice from "../../shared/styles/controls.module.scss";
+}
+.hint {
+  composes: hint from "../../shared/styles/controls.module.scss";
+}
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
+
+.filters {
+  display: flex;
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.search {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  padding-left: 10px;
+  background: var(--field);
+  color: var(--muted);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+}
+.search:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.search input:focus-visible {
+  outline: none;
+}
+
+.server-list {
+  overflow: auto;
+  scrollbar-color: var(--input-line) var(--field);
+}
+
+.server-list {
+  max-height: 385px;
+}
+
+@media (max-width: 520px) {
+  .filters {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .search {
+    flex-basis: 100%;
+  }
+}

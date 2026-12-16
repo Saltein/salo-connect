@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "esModuleInterop": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "rootDir": ".",
+    "outDir": ".compiled",
+    "noEmitOnError": true,
+    "types": ["node"]
+  },
+  "include": ["electron", "scripts", "tests"]
+}

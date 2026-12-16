@@ -1,0 +1,44 @@
+.radio {
+  composes: radio from "../../shared/styles/controls.module.scss";
+}
+.hint {
+  composes: hint from "../../shared/styles/controls.module.scss";
+}
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
+.mode.selected {
+  background: var(--teal);
+  border-color: var(--input-line);
+}
+.mode.selected .radio {
+  border: 4px solid var(--teal-ink);
+}
+
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--gap-control);
+}
+
+.mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-small);
+  padding: 14px;
+  border: 1px solid var(--input-line);
+  border-radius: 10px;
+  background: var(--field);
+  text-align: left;
+}
+
+.mode b {
+  font-size: var(--text-control);
+}
+
+@media (max-width: 520px) {
+  .mode-grid {
+    grid-template-columns: 1fr;
+  }
+}

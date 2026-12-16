@@ -1,0 +1,28 @@
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--ink);
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -0.065em;
+  white-space: nowrap;
+}
+
+.brand b {
+  color: var(--teal-ink);
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--teal);
+  color: var(--teal-ink);
+}
+
+.logo {
+  width: 39px;
+  height: 39px;
+}

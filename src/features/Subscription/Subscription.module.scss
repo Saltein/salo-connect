@@ -1,0 +1,72 @@
+.inline-link {
+  composes: inline-link from "../../shared/styles/controls.module.scss";
+}
+
+.input-row {
+  composes: input-row from "../../shared/styles/controls.module.scss";
+}
+
+.muted {
+  composes: muted from "../../shared/styles/controls.module.scss";
+}
+
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
+
+.subscription-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--teal);
+  color: var(--teal-ink);
+}
+
+.subscription-title {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-control);
+}
+
+.subscription-icon {
+  width: 34px;
+  height: 34px;
+  background: var(--pink);
+  color: var(--pink-ink);
+}
+
+.sub-meta,
+.quota {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.quota {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.manual {
+  margin-top: 14px;
+}
+.manual button {
+  margin-top: 8px;
+}
+
+@media (max-width: 520px) {
+  .input-row {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .input-row input {
+    flex-basis: 100%;
+  }
+}

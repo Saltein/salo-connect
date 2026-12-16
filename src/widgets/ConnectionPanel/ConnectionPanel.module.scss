@@ -1,0 +1,98 @@
+.inline-link {
+  composes: inline-link from "../../shared/styles/controls.module.scss";
+}
+
+.status {
+  composes: status from "../../shared/styles/controls.module.scss";
+}
+
+.hero-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--teal);
+  color: var(--teal-ink);
+}
+
+.hero {
+  display: grid;
+  justify-items: start;
+  align-content: space-between;
+  gap: 24px;
+  min-height: 390px;
+  padding: clamp(20px, 3vw, 36px);
+  border-radius: 22px;
+  background: var(--teal);
+}
+
+.hero .status {
+  background: var(--surface);
+}
+
+.hero-mark {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.hero h1 {
+  font-size: clamp(28px, 3.5vw, 42px);
+  letter-spacing: -0.055em;
+}
+.hero p {
+  margin-top: 9px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.hero .connect {
+  margin-top: 22px;
+  background: var(--surface);
+}
+.hero .connect:hover:not(:disabled) {
+  background: var(--field);
+}
+.hero .engine-link {
+  display: block;
+  margin-top: 8px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pink-ink);
+}
+.status.online {
+  color: var(--good);
+}
+.status.online .dot {
+  background: var(--good);
+}
+
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  width: 100%;
+  padding-top: 15px;
+  border-top: 1px solid color-mix(in srgb, var(--teal-ink) 26%, transparent);
+}
+
+.metrics dt {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.metrics dd {
+  font-weight: 600;
+}
+.session-time {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 850px) {
+  .hero {
+    min-height: 0;
+  }
+}

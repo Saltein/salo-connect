@@ -1,0 +1,56 @@
+import type { Ping, Profile } from "@/shared/api/contracts";
+import { Icon } from "@/shared/ui/Icon";
+import s from "./ServerRow.module.scss";
+
+interface Props {
+  profile: Profile;
+  result?: Ping;
+  selected: boolean;
+  canSelect: boolean;
+  canProbe: boolean;
+  onSelect(id: string): void;
+  onProbe(id: string): void;
+}
+export function ServerRow({
+  profile,
+  result,
+  selected,
+  canSelect,
+  canProbe,
+  onSelect,
+  onProbe,
+}: Props) {
+  const ms = result?.ms;
+  const latency = ms != null ? `${ms} мс` : result ? "Нет ответа" : "—";
+  const latencyStyle = ms == null ? "" : ms < 180 ? s.good : s.slow;
+  return (
+    <div className={[s.server, selected && s.chosen].filter(Boolean).join(" ")}>
+      <button
+        className={s["server-select"]}
+        disabled={!canSelect}
+        aria-pressed={selected}
+        onClick={() => onSelect(profile.id)}
+      >
+        <span className={s["server-icon"]}>
+          <Icon name="globe" />
+        </span>
+        <span className={s["server-name"]}>
+          <b>{profile.name}</b>
+          <small>
+            {profile.type.toUpperCase()} · {profile.server}:{profile.port}
+          </small>
+        </span>
+        <span className={s.radio} />
+      </button>
+      <span className={[s.ping, latencyStyle].join(" ")}>{latency}</span>
+      <button
+        className={s["icon-btn"]}
+        title={result?.error || "Проверить сервер"}
+        disabled={!canProbe}
+        onClick={() => onProbe(profile.id)}
+      >
+        <Icon name="pulse" size={17} />
+      </button>
+    </div>
+  );
+}

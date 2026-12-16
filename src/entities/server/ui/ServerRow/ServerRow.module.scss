@@ -1,0 +1,74 @@
+.radio {
+  composes: radio from "../../../../shared/styles/controls.module.scss";
+}
+.icon-btn {
+  composes: icon-btn from "../../../../shared/styles/controls.module.scss";
+}
+.server-icon {
+  composes: server-icon from "../../../../shared/styles/controls.module.scss";
+}
+.ping {
+  font-variant-numeric: tabular-nums;
+}
+.server {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-bottom-color: var(--line);
+  border-radius: 9px;
+  padding: 3px 4px;
+}
+.server:hover {
+  background: var(--field);
+}
+.server.chosen {
+  background: var(--teal);
+  border-color: var(--input-line);
+}
+.server-select {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-small);
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 6px;
+}
+.server-select:disabled {
+  opacity: 1;
+}
+.chosen .server-icon {
+  background: var(--surface);
+}
+.server-name {
+  flex: 1;
+  min-width: 0;
+}
+.server-name b,
+.server-name small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.server-name b {
+  font-size: var(--text-control);
+  font-weight: 650;
+}
+.chosen .radio {
+  border: 4px solid var(--teal-ink);
+}
+.ping {
+  min-width: 55px;
+  text-align: right;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+.ping.good {
+  color: var(--good);
+}
+.ping.slow {
+  color: var(--slow);
+}

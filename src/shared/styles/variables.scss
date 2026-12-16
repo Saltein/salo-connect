@@ -1,0 +1,54 @@
+:root {
+  --font-ui: Inter, "Segoe UI", system-ui, sans-serif;
+  --text-small: 12px;
+  --text-control: 13px;
+  --text-body: 14px;
+  --radius-control: 8px;
+  --radius-panel: 16px;
+  --control-height: 40px;
+  --content-width: 1280px;
+  --gap-small: 8px;
+  --gap-control: 10px;
+  --gap-section: 16px;
+  --canvas: #ffffff;
+  --surface: #ffffff;
+  --field: #f7f9f9;
+  --line: #e2e9e9;
+  --input-line: #b7c8c8;
+  --ink: #232c30;
+  --muted: #566569;
+  --teal: #e8f7f5;
+  --teal-hover: #d7efeb;
+  --teal-ink: #2a625e;
+  --pink: #fceff3;
+  --pink-ink: #8a445d;
+  --good: #24644d;
+  --slow: #795414;
+  --focus: #317f77;
+  --switch-off: #667775;
+  --switch-on: #38796f;
+  --switch-knob: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #111719;
+    --surface: #192124;
+    --field: #141d20;
+    --line: #2d3d40;
+    --input-line: #52686b;
+    --ink: #edf5f4;
+    --muted: #a9bbbd;
+    --teal: #213d3b;
+    --teal-hover: #2a4d49;
+    --teal-ink: #b9e8e1;
+    --pink: #372b33;
+    --pink-ink: #f2bfce;
+    --good: #a2dac2;
+    --slow: #f0cd8b;
+    --focus: #8fd7cd;
+    --switch-off: #647777;
+    --switch-on: #7bc8bc;
+    --switch-knob: #10191a;
+  }
+}

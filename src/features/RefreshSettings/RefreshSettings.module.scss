@@ -1,0 +1,6 @@
+.setting-row {
+  composes: setting-row from "../../shared/styles/controls.module.scss";
+}
+.section-title {
+  composes: section-title from "../../shared/styles/controls.module.scss";
+}
