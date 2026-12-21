@@ -73,6 +73,7 @@
 .panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -109,37 +110,46 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.bubbles,
-.folderEditor,
-.tags {
+.folderEditor {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 .bubbles {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
   margin-bottom: 8px;
 }
-.bubble,
-.tags span {
-  border-radius: 999px;
-  padding: 4px 11px;
-  overflow-wrap: anywhere;
-  max-width: 100%;
+.folderScroll {
+  flex: 0 1 auto;
+  --scroll-padding: 5px 5px 5px;
+}
+.folderActions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding-top: 5px;
 }
 .bubble {
-  border: 1px solid var(--input-line);
-  background: var(--field);
-  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 11px;
+  flex: 0 0 auto;
+  white-space: nowrap;
   cursor: pointer;
 }
-.bubble[style],
-.tags span,
-.swatch {
-  color: #27313a;
+.bubble:not(.colored) {
+  border: 1px solid var(--input-line);
+  background: var(--field);
+  color: var(--ink);
+}
+.colored {
+  composes: folder-color from "../../shared/styles/controls.module.scss";
 }
 .bubble[aria-pressed="true"] {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--ink);
   outline-offset: 1px;
   font-weight: 650;
 }
@@ -155,13 +165,8 @@
   gap: 4px;
 }
 .swatch {
-  border: 0;
   border-radius: 50%;
   width: 26px;
   height: 26px;
   cursor: pointer;
-}
-.tags span {
-  font-size: 0.76rem;
-  margin-bottom: 4px;
 }

@@ -191,7 +191,7 @@ export class SingBoxAdapter implements CoreAdapter {
       const runtime = { ...config, inbounds: [...config.inbounds, inbound] };
       const quality: NonNullable<CoreSession["quality"]> = {
         ids,
-        run(id, q, speed, signal) {
+        run(id, q, speed, signal, delayOnly) {
           const user = users[ids.indexOf(id)]?.username;
           if (!user) throw Error("Выход отсутствует в сессии");
           return probeQuality(
@@ -200,6 +200,8 @@ export class SingBoxAdapter implements CoreAdapter {
             q,
             speed,
             signal,
+            undefined,
+            delayOnly,
           );
         },
       };

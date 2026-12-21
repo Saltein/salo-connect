@@ -672,7 +672,11 @@ export class CoreManager {
     plan?: ProbePlan,
   ) {
     const live = plan && this.phase === "connected" ? this.session : undefined;
-    if ((this.active && !live) || this.probe)
+    if (
+      (this.active && plan?.settings.delayMethod === "tcp") ||
+      (this.active && !live) ||
+      this.probe
+    )
       return Promise.reject(
         new NetworkError("busy", "Сначала отключите VPN и завершите проверки"),
       );

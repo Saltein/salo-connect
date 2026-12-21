@@ -108,6 +108,7 @@ export interface Snapshot extends Preferences {
   quality?: import("./quality").QualitySettings;
   qualityHistory?: import("./quality").QualityHistory;
   probing?: boolean;
+  testingIds?: string[];
   probeIds?: string[];
   routingProfiles: RoutingProfile[];
   appliedRouting: RoutingProfile | null;
@@ -143,6 +144,7 @@ export interface Snapshot extends Preferences {
   info: Partial<Record<"upload" | "download" | "total" | "expire", number>>;
 }
 export interface Ping {
+  unavailable?: boolean;
   id: string;
   ms: number | null;
   error: string | null;

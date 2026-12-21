@@ -52,6 +52,7 @@ export function readQuality(
   };
   if (
     !q ||
+    (q.delayMethod !== undefined && !["tcp", "real"].includes(q.delayMethod)) ||
     !modes.includes(q.mode) ||
     typeof q.background !== "boolean" ||
     !Array.isArray(q.groups) ||
@@ -86,6 +87,7 @@ export function readQuality(
     weights[key] = integer(q.weights?.[key], 0, 100);
   if (!Object.values(weights).some(Boolean)) return invalid();
   return {
+    delayMethod: q.delayMethod ?? qualityDefaults.delayMethod,
     mode: q.mode,
     background: q.background,
     groups,
@@ -193,6 +195,7 @@ export class SmartServerSelector {
           q.groups.find((g) => g.name === q.group)?.ids.includes(id),
         )
       : ids;
+    if (history[current]?.at(-1)?.unavailable) return;
     const ranked = pool
       .map((id) => ({ id, score: qualityScore(history[id] ?? [], q, now) }))
       .sort((a, b) => a.score - b.score);

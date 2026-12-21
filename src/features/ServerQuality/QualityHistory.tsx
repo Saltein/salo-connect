@@ -11,7 +11,7 @@ function chart(rows: QualitySample[], availability: boolean) {
       : r.ms,
   );
   const max = availability ? 100 : Math.max(1, ...values.map((v) => v ?? 0));
-  const label = availability ? "Успешные запросы" : "HTTPS GET";
+  const label = availability ? "Успешные запросы" : "Задержка";
   return (
     <figure>
       <figcaption>
@@ -58,7 +58,10 @@ export function QualityHistory({
         {[
           ["Подтверждение TCP CONNECT ядром", duration(last.connectMs)],
           ["HTTP GET", duration(last.httpMs)],
-          ["HTTPS GET", duration(last.ms)],
+          [
+            q.delayMethod === "tcp" ? "TCP ping" : "Real delay · HTTPS GET",
+            duration(last.ms),
+          ],
           ["HTTPS GET с Keep-Alive", duration(last.warmMs)],
           ["Джиттер HTTPS GET", duration(last.jitterMs)],
           [

@@ -1,5 +1,6 @@
 import { providerGroups } from "./provider-groups.cjs";
 import { fields, importNativeXray } from "./xray-native.cjs";
+import { scrub } from "./diagnostics-service.cjs";
 import { errorMessage } from "./errors";
 import type { StoredProfile } from "./types";
 type ProviderRecord = Record<string, any>;
@@ -53,11 +54,6 @@ function tls(q: URLSearchParams, host: string, security = "tls") {
   if (!security || security === "none") return undefined;
   if (!["tls", "reality"].includes(security))
     throw Error(`Не поддерживается security=${security}`);
-  if (
-    ["1", "true"].includes(q.get("allowInsecure") ?? "") ||
-    ["1", "true"].includes(q.get("insecure") ?? "")
-  )
-    throw Error("Отключение проверки TLS запрещено");
   const fp = q.get("fp");
   return clean({
     enabled: true,
@@ -392,10 +388,8 @@ function fromClash(p: ProviderRecord) {
         host: p["ws-opts"]?.headers?.Host || p["http-opts"]?.headers?.Host?.[0],
         path: p["ws-opts"]?.path || p["http-opts"]?.path?.[0],
         serviceName: p["grpc-opts"]?.["grpc-service-name"],
-        allowInsecure: p["skip-cert-verify"] ? "1" : undefined,
       }),
     );
-  if (p["skip-cert-verify"]) throw Error("Отключение проверки TLS запрещено");
   const t = p.type === "ss" ? "shadowsocks" : p.type;
   let o: ProviderRecord = { type: t, ...e };
   switch (t) {
@@ -512,6 +506,29 @@ function fromSing(o: ProviderRecord) {
     ),
   );
 }
+function skippedName(entry: ProviderRecord | string | null, kind: string) {
+  let name: unknown;
+  if (typeof entry === "string") {
+    const hash = entry.indexOf("#");
+    if (hash >= 0) name = decode(entry.slice(hash + 1));
+    if (!name && /^vmess:\/\//i.test(entry)) {
+      try {
+        name = JSON.parse(b64(entry.slice(8).split("#")[0]))?.ps;
+      } catch {
+        return "";
+      }
+    }
+  } else {
+    name = kind === "sing" ? entry?.tag : entry?.name;
+  }
+  return typeof name === "string"
+    ? scrub(
+        name.replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, " "),
+      )
+        .trim()
+        .slice(0, 180)
+    : "";
+}
 function parseSubscription(body: string) {
   if (body.length > 8_000_000) throw Error("Слишком большая подписка");
   let original = body;
@@ -621,10 +638,13 @@ function parseSubscription(body: string) {
         ids.add(p.id);
       }
     } catch (e) {
+      const name = skippedName(x, kind);
+      const reason =
+        e instanceof SyntaxError
+          ? "Некорректный JSON записи"
+          : scrub(errorMessage(e));
       warnings.push(
-        `Запись ${i + 1}: ${errorMessage(e)
-          .replace(/(?:vless|vmess|trojan|ss|https?):\/\/\S+/gi, "[скрыто]")
-          .slice(0, 160)}`,
+        `Запись ${i + 1}${name ? ` «${name}»` : ""}: ${reason.slice(0, 160)}`,
       );
     }
   }

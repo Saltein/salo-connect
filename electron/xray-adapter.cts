@@ -400,7 +400,7 @@ export class XrayAdapter implements CoreAdapter {
           engine: "xray",
           quality: {
             ids,
-            run(id, q, speed, signal) {
+            run(id, q, speed, signal, delayOnly) {
               if (!ids.includes(id)) throw Error("Выход отсутствует в сессии");
               return probeQuality(
                 {
@@ -412,6 +412,8 @@ export class XrayAdapter implements CoreAdapter {
                 q,
                 speed,
                 signal,
+                undefined,
+                delayOnly,
               );
             },
           },

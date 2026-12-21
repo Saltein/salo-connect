@@ -30,6 +30,7 @@ export const folderPalette = {
 export type FolderColor = keyof typeof folderPalette;
 export const maxFolders = 10;
 export interface QualitySettings {
+  delayMethod: "tcp" | "real";
   mode: SmartMode;
   group: string;
   groups: { name: string; color?: FolderColor; ids: string[] }[];
@@ -45,6 +46,7 @@ export interface QualitySettings {
   weights: Weights;
 }
 export const qualityDefaults: QualitySettings = {
+  delayMethod: "real",
   mode: "Off",
   group: "",
   groups: [],
@@ -69,6 +71,7 @@ export const qualityDefaults: QualitySettings = {
   },
 };
 export interface QualitySample {
+  unavailable?: boolean;
   id: string;
   at: number;
   ms: number | null;

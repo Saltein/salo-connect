@@ -159,3 +159,16 @@
 .sections {
   display: flow-root;
 }
+
+.folder-color {
+  border: 1px solid var(--folder-color);
+  background: var(--folder-color);
+  color: #27313a;
+}
+
+@media (prefers-color-scheme: dark) {
+  .folder-color {
+    background: var(--field);
+    color: var(--folder-color);
+  }
+}

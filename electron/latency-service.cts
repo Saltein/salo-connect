@@ -6,9 +6,25 @@ import { scrub } from "./diagnostics-service.cjs";
 
 import { emptySample } from "./quality-probe.cjs";
 import type { QualitySettings, QualitySample } from "../src/shared/api/quality";
+import { tcpPing } from "./tcp-ping.cjs";
+
+async function workers(
+  group: StoredProfile[],
+  signal: AbortSignal,
+  run: (profile: StoredProfile) => Promise<void>,
+) {
+  let index = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, group.length) }, async () => {
+      while (!signal.aborted && index < group.length) await run(group[index++]);
+    }),
+  );
+}
+
 export interface ProbePlan {
   settings: QualitySettings;
   speed: boolean;
+  delayOnly?: boolean;
   onSample(result: QualitySample): void;
 }
 export class LatencyService {
@@ -28,6 +44,17 @@ export class LatencyService {
       results.push(result);
       onResult(result);
     }
+    if (plan?.settings.delayMethod === "tcp") {
+      await workers(profiles, signal, async (profile) => {
+        try {
+          report(await tcpPing(profile, signal));
+        } catch (error) {
+          if (!signal.aborted)
+            report(emptySample(profile.id, scrub(errorMessage(error))));
+        }
+      });
+      return results;
+    }
     async function batch(group: StoredProfile[]): Promise<void> {
       if (signal.aborted) return;
       let session: CoreSession;
@@ -43,31 +70,26 @@ export class LatencyService {
         return;
       }
       try {
-        let index = 0;
-        await Promise.all(
-          Array.from({ length: Math.min(4, group.length) }, async () => {
-            while (!signal.aborted && index < group.length) {
-              const id = group[index++].id;
-              try {
-                if (plan) {
-                  if (!session.quality?.ids.includes(id))
-                    throw Error("Выход отсутствует в сессии");
-                  report(
-                    await session.quality.run(
-                      id,
-                      plan.settings,
-                      plan.speed,
-                      signal,
-                    ),
-                  );
-                } else report(await session.measure(id, signal));
-              } catch (error) {
-                if (!signal.aborted)
-                  report(emptySample(id, scrub(errorMessage(error))));
-              }
-            }
-          }),
-        );
+        await workers(group, signal, async ({ id }) => {
+          try {
+            if (plan) {
+              if (!session.quality?.ids.includes(id))
+                throw Error("Выход отсутствует в сессии");
+              report(
+                await session.quality.run(
+                  id,
+                  plan.settings,
+                  plan.speed,
+                  signal,
+                  plan.delayOnly,
+                ),
+              );
+            } else report(await session.measure(id, signal));
+          } catch (error) {
+            if (!signal.aborted)
+              report(emptySample(id, scrub(errorMessage(error))));
+          }
+        });
       } finally {
         await release();
       }

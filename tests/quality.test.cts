@@ -116,6 +116,23 @@ test("timeouts and cancellation close pending CONNECT without contacting the res
     user: "u",
     secret: "s",
   };
+  let connects = 0;
+  server.on("connect", () => {
+    connects++;
+  });
+  const fast = await probeQuality(
+    access,
+    "a",
+    defaults,
+    false,
+    new AbortController().signal,
+    40,
+    true,
+  );
+  assert.equal(connects, 1);
+  assert.equal(fast.ms, null);
+  assert.equal(fast.attempts, 1);
+  assert.equal(fast.failed, 1);
   const result = await probeQuality(
     access,
     "a",
@@ -289,7 +306,7 @@ test("Xray Auto preserves the provider observatory and rejects direct diagnostic
     "block",
   );
 });
-test("upgrading a v2 store retains selection and persists quality history and groups across restart", async (t) => {
+test("upgrading a v2 store retains selection and groups while discarding quality history across restart", async (t) => {
   const { Store } = await import("../electron/store.cjs");
   const fs = await import("node:fs/promises"),
     os = await import("node:os"),
@@ -308,12 +325,13 @@ test("upgrading a v2 store retains selection and persists quality history and gr
     JSON.stringify({
       schemaVersion: 2,
       settings: { selectedId: p.id, theme: "light" },
-      private: { profiles: [p] },
+      private: { profiles: [p], qualityHistory: { [p.id]: [row(p.id, 12)] } },
     }),
   );
   await store.load();
   assert.equal(store.data.selectedId, p.id);
   assert.equal(store.data.quality?.mode, "Off");
+  assert.deepEqual(store.data.qualityHistory, {});
   const quality = {
     ...defaults,
     favorites: [p.id],
@@ -322,10 +340,17 @@ test("upgrading a v2 store retains selection and persists quality history and gr
   };
   const qualityHistory = { [p.id]: [row(p.id, 34)] };
   await store.save({ ...store.data, quality, qualityHistory });
+  assert.deepEqual(store.data.qualityHistory, qualityHistory);
+  await store.save();
+  for (const file of [store.file, store.file + ".bak"]) {
+    const envelope = JSON.parse(await fs.readFile(file, "utf8"));
+    assert.equal(envelope.private.qualityHistory, undefined);
+  }
   const reopened = new Store(dir, backend);
   await reopened.load();
   assert.deepEqual(reopened.data.quality, quality);
-  assert.deepEqual(reopened.data.qualityHistory, qualityHistory);
+  assert.deepEqual(reopened.data.qualityHistory, {});
+  await reopened.save({ ...reopened.data, qualityHistory });
   await reopened.save({ ...reopened.data, profiles: [], selectedId: "" });
   assert.deepEqual(reopened.data.qualityHistory, {});
   assert.deepEqual(reopened.data.quality?.groups[0].ids, []);
@@ -355,5 +380,88 @@ test("folder checks intersect visible search results with selected members", asy
       },
       new Set(visible),
     ),
+  );
+});
+
+test("TCP ping needs no engine, reports unsupported UDP separately and sends no application data", async (t) => {
+  const net = await import("node:net");
+  let connections = 0;
+  let bytes = 0;
+  const server = net.createServer((socket) => {
+    connections++;
+    socket.on("data", (chunk) => {
+      bytes += chunk.length;
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const profile = parseUri(
+    "trojan://synthetic@127.0.0.1:" + (server.address() as AddressInfo).port,
+  );
+  const rows = await LatencyService.measure(
+    [
+      profile,
+      ...["tuic", "hysteria2", "wireguard", "selector"].map((type) => ({
+        ...profile,
+        type,
+      })),
+      {
+        ...profile,
+        outbound: { ...profile.outbound, transport: { type: "quic" } },
+      },
+    ],
+    new AbortController().signal,
+    () => assert.fail("launched core"),
+    () => assert.fail("released core"),
+    () => {},
+    {
+      settings: { ...defaults, delayMethod: "tcp" },
+      speed: false,
+      onSample: () => {},
+    },
+    () => assert.fail("resolved binary"),
+  );
+  assert.equal(rows.length, 6);
+  assert.equal(rows.filter((r) => r.unavailable && r.ms === null).length, 5);
+  assert.equal(rows.filter((r) => r.ms !== null).length, 1);
+  assert.equal(connections, 1);
+  assert.equal(bytes, 0);
+});
+
+test("TCP DNS is outside elapsed time but inside the deadline and cancellation", async (t) => {
+  const { tcpPing } = await import("../electron/tcp-ping.cjs");
+  const server = http.createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const p = parseUri(
+    "trojan://synthetic@probe.test:" + (server.address() as AddressInfo).port,
+  );
+  const c = new AbortController();
+  const start = performance.now();
+  const result = await tcpPing(p, c.signal, 3000, (_host, _opts, cb) => {
+    setTimeout(() => cb(null, [{ address: "127.0.0.1", family: 4 }]), 100);
+  });
+  assert.notEqual(result.ms, null);
+  assert(performance.now() - start - result.ms! >= 85);
+  const expired = await tcpPing(p, c.signal, 30, () => {});
+  assert.equal(expired.ms, null);
+  assert.equal(expired.failed, 1);
+  assert.match(expired.error!, /Таймаут/);
+  const pending = tcpPing(p, c.signal, 3000, () => {});
+  c.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});
+
+test("existing quality settings preserve URLs and default to real delay", () => {
+  const legacy = { ...defaults, httpsUrl: "https://example.test/check" };
+  Reflect.deleteProperty(legacy, "delayMethod");
+  assert.deepEqual(readQuality(legacy, new Set()), {
+    ...legacy,
+    delayMethod: "real",
+  });
+  assert.throws(() =>
+    readQuality({ ...defaults, delayMethod: "unknown" as never }, new Set()),
   );
 });

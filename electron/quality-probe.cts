@@ -16,6 +16,7 @@ export interface QualityProbe {
     settings: QualitySettings,
     speed: boolean,
     signal: AbortSignal,
+    delayOnly?: boolean,
   ): Promise<QualitySample>;
 }
 export function emptySample(id: string, error: string | null): QualitySample {
@@ -126,6 +127,7 @@ async function get(
   agent: http.Agent,
   signal: AbortSignal,
   speed: boolean,
+  headersOnly: boolean,
 ): Promise<GetResult> {
   const start = performance.now(),
     limit = speed ? 1024 * 1024 : 32768;
@@ -157,6 +159,11 @@ async function get(
             bytes,
             elapsed: performance.now() - start,
           });
+        if (headersOnly) {
+          finish();
+          res.destroy();
+          return;
+        }
         res.on("data", (chunk: Buffer) => {
           bytes = Math.min(limit, bytes + chunk.length);
           if (bytes === limit) {
@@ -179,18 +186,11 @@ export async function probeQuality(
   speed: boolean,
   cancel: AbortSignal,
   timeoutMs = 8000,
+  delayOnly = false,
 ): Promise<QualitySample> {
   const sample = emptySample(id, null);
   const deadline = () =>
     AbortSignal.any([cancel, AbortSignal.timeout(timeoutMs)]);
-  const start = performance.now();
-  try {
-    const socket = await tunnel(access, new URL(q.httpsUrl), deadline());
-    sample.connectMs = Math.round(performance.now() - start);
-    socket.destroy();
-  } catch {
-    cancel.throwIfAborted();
-  }
   async function series(address: string, count: number, download = false) {
     const url = new URL(address);
     let signal = cancel;
@@ -202,7 +202,7 @@ export async function probeQuality(
         signal = deadline();
         if (!download) sample.attempts++;
         try {
-          results.push(await get(url, agent, signal, download));
+          results.push(await get(url, agent, signal, download, delayOnly));
         } catch {
           cancel.throwIfAborted();
           results.push(null);
@@ -214,9 +214,22 @@ export async function probeQuality(
     }
     return results;
   }
-  const https = await series(q.httpsUrl, 3);
+  const https = await series(q.httpsUrl, delayOnly ? 1 : 3);
   const cold = https.find((r) => r && !r.reused);
   sample.ms = cold?.ms ?? null;
+  if (sample.ms === null) sample.error = "Нет успешного HTTPS GET";
+  if (delayOnly) {
+    sample.at = Date.now();
+    return sample;
+  }
+  const start = performance.now();
+  try {
+    const socket = await tunnel(access, new URL(q.httpsUrl), deadline());
+    sample.connectMs = Math.round(performance.now() - start);
+    socket.destroy();
+  } catch {
+    cancel.throwIfAborted();
+  }
   const warm = https.filter((r): r is GetResult => !!r?.reused);
   sample.warmMs = warm.length
     ? Math.round(warm.reduce((n, r) => n + r.ms, 0) / warm.length)
@@ -243,6 +256,5 @@ export async function probeQuality(
       sample.mbps = (r.bytes * 8) / r.elapsed / 1000;
   }
   sample.at = Date.now();
-  if (sample.ms === null) sample.error = "Нет успешного HTTPS GET";
   return sample;
 }

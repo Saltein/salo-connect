@@ -82,7 +82,7 @@ export function QualitySettings({ data }: { data: Snapshot }) {
             <legend>Веса метрик</legend>
             {(
               Object.entries({
-                latency: "HTTPS GET",
+                latency: q.delayMethod === "tcp" ? "TCP ping" : "HTTPS GET",
                 connect: "Подтверждение CONNECT",
                 http: "HTTP GET",
                 warm: "HTTPS Keep-Alive",

@@ -1,0 +1,70 @@
+.root {
+  position: relative;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+.viewport {
+  display: block;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.viewport::-webkit-scrollbar {
+  height: 4px;
+}
+.viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+.viewport::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.root:is([data-scroll-left="true"], [data-scroll-right="true"]):is(
+    :hover,
+    :focus-within
+  )
+  .viewport::-webkit-scrollbar-thumb {
+  background: var(--input-line);
+}
+.track {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--scroll-gap, 6px);
+  width: max-content;
+  min-width: 100%;
+  padding: var(--scroll-padding, 0 0 4px);
+}
+.root::before,
+.root::after {
+  content: "";
+  position: absolute;
+  inset-block: 0 8px;
+  width: 14px;
+  max-width: 20%;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+}
+.root::before {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    var(--scroll-background, var(--surface)),
+    transparent
+  );
+}
+.root::after {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    var(--scroll-background, var(--surface)),
+    transparent
+  );
+}
+.root[data-scroll-left="true"]::before,
+.root[data-scroll-right="true"]::after {
+  opacity: 1;
+}

@@ -116,14 +116,48 @@ test("sing-box JSON ignores provider routing and excludes dependent outbounds", 
     }),
   );
   assert.equal(p.profiles.length, 1);
-  assert.equal(p.warnings.length, 1);
+  assert.match(p.warnings[0], /Запись 2 «Y»/);
 });
-test("reject insecure TLS and arbitrary file paths", () => {
-  assert.throws(
-    () =>
-      parseUri(`vless://${uuid}@example.com:443?security=tls&allowInsecure=1`),
-    /TLS/,
+test("provider verification overrides import as ordinary verified TLS", () => {
+  const cleanUri = `vless://${uuid}@example.com:443?security=tls&sni=cert.example`;
+  const expected = parseUri(cleanUri);
+  for (const flag of ["allowInsecure=1", "insecure=true"]) {
+    assert.deepEqual(parseUri(cleanUri + "&" + flag), expected);
+  }
+  const clash = parseSubscription(
+    JSON.stringify({
+      proxies: [
+        {
+          type: "vless",
+          uuid,
+          server: "example.com",
+          port: 443,
+          tls: true,
+          servername: "cert.example",
+          "skip-cert-verify": true,
+        },
+      ],
+    }),
   );
+  assert.deepEqual(clash.profiles[0].outbound, expected.outbound);
+  assert.deepEqual(clash.warnings, []);
+});
+test("skipped records identify the server from provider metadata", () => {
+  const vmess = "vmess://" + b64(JSON.stringify({ ps: "Москва", port: 0 }));
+  const bad = "ss://hidden?plugin=x#%D0%A2%D0%B5%D1%81%D1%82";
+  const { warnings } = parseSubscription(
+    [vless, vmess, bad, "ss://hidden"].join("\n"),
+  );
+  assert.match(warnings[0], /^Запись 2 «Москва»:/);
+  assert.match(warnings[1], /^Запись 3 «Тест»:/);
+  assert.match(warnings[2], /^Запись 4:/);
+  assert.ok(warnings.every((w) => !w.includes("hidden")));
+  assert.throws(
+    () => parseSubscription(JSON.stringify({ proxies: [{ name: "Париж" }] })),
+    /Запись 1 «Париж»/,
+  );
+});
+test("reject arbitrary file paths", () => {
   assert.throws(
     () =>
       parseSubscription(

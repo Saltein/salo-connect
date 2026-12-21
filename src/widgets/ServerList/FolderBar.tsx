@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useCommands } from "@/entities/client";
 import {
   folderPalette,
@@ -6,6 +6,7 @@ import {
   type FolderColor,
   type QualitySettings,
 } from "@/shared/api/quality";
+import { HorizontalScroll } from "@/shared/ui/HorizontalScroll";
 import { Icon } from "@/shared/ui/Icon";
 import { Button } from "@/shared/ui/Button";
 import s from "./ServerList.module.scss";
@@ -42,6 +43,19 @@ export function FolderBar({
       color: g.color ?? "mint",
     })),
   ];
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = selectedButton.current;
+    const viewport = button?.closest<HTMLElement>('[role="group"]');
+    if (!button || !viewport) return;
+    const item = button.getBoundingClientRect();
+    const visible = viewport.getBoundingClientRect();
+    if (item.left < visible.left + 5) {
+      viewport.scrollLeft += item.left - visible.left - 5;
+    } else if (item.right > visible.right - 5) {
+      viewport.scrollLeft += item.right - visible.right + 5;
+    }
+  }, [scope, selected?.name]);
   const clean = name.trim();
   const valid =
     clean &&
@@ -71,47 +85,54 @@ export function FolderBar({
   }
   return (
     <div>
-      <div className={s.bubbles} role="group" aria-label="Папки серверов">
-        {buttons.map((b) => (
-          <button
-            key={b.key}
-            aria-pressed={scope === b.key}
-            className={s.bubble}
-            style={
-              "color" in b
-                ? { backgroundColor: folderPalette[b.color as FolderColor] }
-                : undefined
-            }
-            onClick={() => {
-              select(b.key);
-              setEditor(null);
-            }}
-          >
-            {b.label}
-          </button>
-        ))}
-        <button
-          className={s.bubble}
-          disabled={disabled || q.groups.length >= maxFolders}
-          title="Создать папку"
-          aria-label="Создать папку"
-          aria-expanded={editor === "new"}
-          onClick={() => open("new")}
-        >
-          <Icon name="plus" size={16} />
-        </button>
-        {selected && (
+      <div className={s.bubbles}>
+        <HorizontalScroll className={s.folderScroll} label="Папки серверов">
+          {buttons.map((b) => (
+            <button
+              key={b.key}
+              ref={scope === b.key ? selectedButton : undefined}
+              aria-pressed={scope === b.key}
+              className={"color" in b ? `${s.bubble} ${s.colored}` : s.bubble}
+              style={
+                "color" in b
+                  ? ({
+                      "--folder-color": folderPalette[b.color as FolderColor],
+                    } as CSSProperties)
+                  : undefined
+              }
+              onClick={() => {
+                select(b.key);
+                setEditor(null);
+              }}
+            >
+              {b.label}
+            </button>
+          ))}
+        </HorizontalScroll>
+        <div className={s.folderActions}>
           <button
             className={s.bubble}
-            disabled={disabled}
-            title="Изменить папку"
-            aria-label="Изменить папку"
-            aria-expanded={editor === "edit"}
-            onClick={() => open("edit")}
+            disabled={disabled || q.groups.length >= maxFolders}
+            title="Создать папку"
+            aria-label="Создать папку"
+            aria-expanded={editor === "new"}
+            onClick={() => open("new")}
           >
-            <Icon name="settings" size={16} />
+            <Icon name="plus" size={16} />
           </button>
-        )}
+          {selected && (
+            <button
+              className={s.bubble}
+              disabled={disabled}
+              title="Изменить папку"
+              aria-label="Изменить папку"
+              aria-expanded={editor === "edit"}
+              onClick={() => open("edit")}
+            >
+              <Icon name="settings" size={16} />
+            </button>
+          )}
+        </div>
       </div>
       {editor && (
         <fieldset className={s.folderEditor} disabled={disabled}>
@@ -126,8 +147,8 @@ export function FolderBar({
           {Object.entries(folderPalette).map(([k, v], i) => (
             <button
               key={k}
-              className={s.swatch}
-              style={{ backgroundColor: v }}
+              className={`${s.swatch} ${s.colored}`}
+              style={{ "--folder-color": v } as CSSProperties}
               aria-label={
                 [
                   "Мятный",

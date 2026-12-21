@@ -1,10 +1,15 @@
+import type { CSSProperties } from "react";
+import { folderPalette, type FolderColor } from "@/shared/api/quality";
 import type { Ping, Profile } from "@/shared/api/contracts";
+import { HorizontalScroll } from "@/shared/ui/HorizontalScroll";
 import { Icon } from "@/shared/ui/Icon";
 import s from "./ServerRow.module.scss";
 
 interface Props {
   profile: Profile;
+  folders: { name: string; color?: FolderColor }[];
   result?: Ping;
+  probing: boolean;
   folderOpen: boolean;
   onFolder(): void;
   favorite: boolean;
@@ -18,12 +23,14 @@ interface Props {
 }
 export function ServerRow({
   profile,
+  folders,
   folderOpen,
   onFolder,
   favorite,
   canFavorite,
   onFavorite,
   result,
+  probing,
   selected,
   canSelect,
   canProbe,
@@ -31,28 +38,61 @@ export function ServerRow({
   onProbe,
 }: Props) {
   const ms = result?.ms;
-  const latency = ms != null ? `${ms} мс` : result ? "Нет ответа" : "—";
+  const latency =
+    ms != null
+      ? `${ms} мс`
+      : result?.unavailable
+        ? "Неприменимо"
+        : result
+          ? "Нет ответа"
+          : "—";
   const latencyStyle = ms == null ? "" : ms < 180 ? s.good : s.slow;
+  const endpoint =
+    profile.type.toUpperCase() +
+    (profile.server ? " · " + profile.server + ":" + profile.port : "");
   return (
     <div className={[s.server, selected && s.chosen].filter(Boolean).join(" ")}>
-      <button
-        className={s["server-select"]}
-        disabled={!canSelect}
-        aria-pressed={selected}
-        onClick={() => onSelect(profile.id)}
-      >
+      <div className={s["server-select"]}>
+        <button
+          className={s.selectButton}
+          disabled={!canSelect}
+          aria-label={`${profile.name} · ${endpoint}`}
+          aria-pressed={selected}
+          onClick={() => onSelect(profile.id)}
+        />
         <span className={s["server-icon"]}>
           <Icon name="globe" />
         </span>
         <span className={s["server-name"]}>
-          <b>{profile.name}</b>
-          <small>
-            {profile.type.toUpperCase()}
-            {profile.server && " · " + profile.server + ":" + profile.port}
-          </small>
+          <b aria-hidden="true">{profile.name}</b>
+          <span className={s.details}>
+            <small aria-hidden="true">{endpoint}</small>
+            {folders.length > 0 && (
+              <HorizontalScroll
+                className={s.tags}
+                label={`Папки сервера ${profile.name}`}
+                keyboardScroll
+              >
+                {folders.map((g) => (
+                  <span
+                    key={g.name}
+                    className={s.tag}
+                    title={g.name}
+                    style={
+                      {
+                        "--folder-color": folderPalette[g.color ?? "mint"],
+                      } as CSSProperties
+                    }
+                  >
+                    {g.name}
+                  </span>
+                ))}
+              </HorizontalScroll>
+            )}
+          </span>
         </span>
-        <span className={s.radio} />
-      </button>
+        <span className={s.radio} aria-hidden="true" />
+      </div>
       <button
         className={s["icon-btn"]}
         disabled={!canFavorite}
@@ -72,7 +112,17 @@ export function ServerRow({
       >
         <Icon name="folder" size={17} />
       </button>
-      <span className={[s.ping, latencyStyle].join(" ")}>{latency}</span>
+      <span className={[s.ping, latencyStyle].join(" ")}>
+        {probing ? (
+          <span
+            className={s.pingLoading}
+            role="status"
+            aria-label="Проверка задержки"
+          />
+        ) : (
+          latency
+        )}
+      </span>
       <button
         className={s["icon-btn"]}
         title={result?.error || "Проверить сервер"}

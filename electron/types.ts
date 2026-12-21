@@ -12,6 +12,7 @@ export interface StoredProfile extends Profile {
       reality?: { public_key?: string; short_id?: string };
     };
     transport?: {
+      type?: string;
       headers?: { Host?: string };
       service_name?: string;
       path?: string;

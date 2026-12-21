@@ -1,7 +1,6 @@
 import { FolderBar } from "./FolderBar";
 import {
   folderMembers,
-  folderPalette,
   qualityDefaults,
 } from "@/shared/api/quality";
 import { QualitySettings } from "@/features/ServerQuality/QualitySettings";
@@ -54,7 +53,7 @@ export function ServerList({ data }: { data: Snapshot }) {
     !busy &&
     !data.probing &&
     !data.updating &&
-    !!data.coreVersion &&
+    (q.delayMethod === "tcp" ? !running : !!data.coreVersion) &&
     !data.state.trafficBlocked &&
     (running
       ? data.state.phase === "connected" && !!data.probeIds?.includes(id)
@@ -212,8 +211,16 @@ export function ServerList({ data }: { data: Snapshot }) {
                   )
                 }
                 profile={profile}
+                folders={
+                  !scope && data.showFolderTags !== false
+                    ? q.groups.filter((g) => g.ids.includes(profile.id))
+                    : []
+                }
                 selected={profile.id === data.selectedId}
                 result={pings[profile.id]}
+                probing={
+                  !!data.testingIds?.includes(profile.id) && !previews[profile.id]
+                }
                 canSelect={
                   !profile.sourceId?.startsWith("demo:") &&
                   (!blocked ||
@@ -234,22 +241,6 @@ export function ServerList({ data }: { data: Snapshot }) {
                 folderOpen={picker === profile.id}
                 onProbe={ping}
               />
-              {!scope && data.showFolderTags !== false && (
-                <div className={s.tags}>
-                  {q.groups
-                    .filter((g) => g.ids.includes(profile.id))
-                    .map((g) => (
-                      <span
-                        key={g.name}
-                        style={{
-                          backgroundColor: folderPalette[g.color ?? "mint"],
-                        }}
-                      >
-                        {g.name}
-                      </span>
-                    ))}
-                </div>
-              )}
               {picker === profile.id && (
                 <fieldset
                   className={s.folderEditor}
@@ -295,7 +286,7 @@ export function ServerList({ data }: { data: Snapshot }) {
                   rows={data.qualityHistory?.[profile.id] ?? []}
                 />
               )}
-              {q.downloadUrl && !profile.sourceId?.startsWith("demo:") && (
+              {q.delayMethod === "real" && q.downloadUrl && !profile.sourceId?.startsWith("demo:") && (
                 <Button
                   disabled={!canTest(profile.id)}
                   onClick={() => ping(profile.id, true)}
@@ -320,8 +311,9 @@ export function ServerList({ data }: { data: Snapshot }) {
         )}
       </div>
       <div className={s.hint}>
-        Задержка — время до заголовков HTTPS GET через выход сервера. При
-        активном VPN доступны выходы работающей сессии.
+        {q.delayMethod === "tcp"
+          ? "TCP ping — время подключения к порту сервера после DNS. Для проверки отключите VPN."
+          : "Real delay — время до заголовков HTTPS GET через выход сервера. При активном VPN доступны выходы работающей сессии."}
         {running && " TCP-сессия может завершиться при смене выходного IP."}
         {running &&
           data.state.guardedReconnect &&

@@ -122,6 +122,19 @@ for (const kind of ["sing-box", "xray"] as const)
       };
       try {
         for (const i of [1, 0]) {
+          const before = [...hits];
+          const fast = await session.quality!.run(
+            profiles[i].id,
+            q,
+            false,
+            signal,
+            true,
+          );
+          assert.notEqual(fast.ms, null);
+          assert.equal(fast.attempts, 1);
+          assert.equal(fast.warmMs, null);
+          assert.equal(hits[i], before[i] + 1);
+          assert.equal(hits[1 - i], before[1 - i]);
           const previous = [...hits];
           const r = await session.quality!.run(
             profiles[i].id,

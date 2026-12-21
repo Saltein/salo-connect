@@ -107,6 +107,7 @@ let appInstaller: AppInstaller | null = null;
 let installOnShutdown = false;
 const smart = new SmartServerSelector();
 let testing = false,
+  testingIds: string[] = [],
   cancelled = false,
   nextBackground = 0;
 let backgroundTick: (() => Promise<void>) | undefined;
@@ -128,6 +129,7 @@ function publicState(): Snapshot {
     secure: store.secure,
     coreVersion,
     probing: testing,
+    testingIds,
     probeIds: core?.probeIds,
     engineProblems,
     engineVersions: versions,
@@ -1057,6 +1059,7 @@ if (!app.requestSingleInstanceLock()) {
       register("connect", connectSelected);
       register("disconnect", () => network.disconnect());
       const resources = (q: QualitySettings) => [
+        q.delayMethod,
         q.httpsUrl,
         q.httpUrl,
         q.services,
@@ -1112,12 +1115,15 @@ if (!app.requestSingleInstanceLock()) {
           ids.some((id) => !allowed.has(id))
         )
           throw Error("Список содержит недоступный для проверки выход");
+        if (speed && q.delayMethod === "tcp")
+          throw Error("Для теста загрузки выберите Real delay");
         if (speed && (!q.downloadUrl || ids.length !== 1))
           throw Error("Для теста загрузки выберите один сервер и HTTPS-ресурс");
         const requested = new Set(ids);
         const profiles = d.profiles.filter((p) => requested.has(p.id));
         const samples: QualitySample[] = [];
         testing = true;
+        testingIds = profiles.map((profile) => profile.id);
         cancelled = false;
         publish();
         try {
@@ -1136,7 +1142,12 @@ if (!app.requestSingleInstanceLock()) {
               if (!binary) throw Error("Выберите VPN-ядро в настройках");
               return binary;
             },
-            { settings: q, speed, onSample: (r) => samples.push(r) },
+            {
+              settings: q,
+              speed,
+              delayOnly: !speed && !d.showQualityDetails && q.mode === "Off" && !q.services.length,
+              onSample: (r) => samples.push(r),
+            },
           );
           if (samples.length && !shuttingDown)
             await mutate(async () => {
@@ -1183,6 +1194,7 @@ if (!app.requestSingleInstanceLock()) {
           return results;
         } finally {
           testing = false;
+          testingIds = [];
           if (background || scope === undefined)
             nextBackground = Date.now() + q.intervalMinutes * 60000;
           publish();
@@ -1202,7 +1214,7 @@ if (!app.requestSingleInstanceLock()) {
           testing ||
           updating ||
           installing ||
-          !coreVersion ||
+          (q.delayMethod === "tcp" ? core.active : !coreVersion) ||
           loadingError ||
           shuttingDown ||
           (core.active && core.phase !== "connected")

@@ -120,6 +120,7 @@ export class SettingsService {
       ...structuredClone(defaults),
       ...envelope.settings,
       ...privateData,
+      qualityHistory: {},
     };
     if (!("coreChoice" in envelope.settings) && d.corePath)
       d.coreChoice = "sing-box";
@@ -203,7 +204,7 @@ export class SettingsService {
       subscriptions,
       profiles,
       quality,
-      qualityHistory,
+      qualityHistory: _sessionHistory,
       originals,
       ruleSets,
       lastWorking,
@@ -217,7 +218,6 @@ export class SettingsService {
         subscriptions,
         profiles,
         quality,
-        qualityHistory,
         originals,
         ruleSets,
         lastWorking,

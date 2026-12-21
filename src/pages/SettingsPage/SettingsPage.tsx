@@ -1,3 +1,4 @@
+import { qualityDefaults, type QualitySettings } from "@/shared/api/quality";
 import { UpdateSettings } from "@/features/AppUpdate/AppUpdate";
 import { useCommands, useBusy } from "@/entities/client";
 import { Panel } from "@/shared/ui/Panel";
@@ -12,12 +13,44 @@ import { StorageSettings } from "@/features/StorageSettings";
 
 import s from "./SettingsPage.module.scss";
 export function SettingsPage({ data }: { data: Snapshot }) {
-  const { patch } = useCommands();
+  const quality = data.quality ?? qualityDefaults;
+  const { patch, act } = useCommands();
   const busy = useBusy();
   return (
     <div className={s.sections}>
-      <UpdateSettings appUpdate={data.appUpdate} canInstallAppUpdate={data.canInstallAppUpdate} />
+      <UpdateSettings
+        appUpdate={data.appUpdate}
+        canInstallAppUpdate={data.canInstallAppUpdate}
+      />
       <Appearance data={data} />
+      <Panel>
+        <label className={controls["setting-row"]}>
+          <div>
+            <b>Метод проверки задержки</b>
+            <small>
+              TCP ping измеряет подключение к порту при отключённом VPN. Real
+              delay проверяет HTTPS через выбранный выход, включая
+              UDP-протоколы.
+            </small>
+          </div>
+          <select
+            value={quality.delayMethod}
+            disabled={!!busy || data.probing || !!data.loadingError}
+            onChange={(e) => {
+              const delayMethod = e.target
+                .value as QualitySettings["delayMethod"];
+              void act(
+                "quality-settings",
+                () => window.vpn.qualitySettings({ ...quality, delayMethod }),
+                "Метод проверки сохранён",
+              );
+            }}
+          >
+            <option value="real">Real delay</option>
+            <option value="tcp">TCP ping</option>
+          </select>
+        </label>
+      </Panel>
       <Panel>
         <div className={controls["setting-row"]}>
           <div>
@@ -35,17 +68,17 @@ export function SettingsPage({ data }: { data: Snapshot }) {
           />
         </div>
       </Panel>
-      <Panel>
-        {(
-          [
-            ["showFolderTags", "Показывать теги папок в разделе «Все»"],
-            ["startAtLogin", "Запускать вместе с системой"],
-            ...(data.startAtLogin
-              ? [["vpnAtLogin", "Включать VPN вместе с системой"]]
-              : []),
-          ] as ["showFolderTags" | "startAtLogin" | "vpnAtLogin", string][]
-        ).map(([key, label]) => (
-          <div key={key} className={controls["setting-row"]}>
+      {(
+        [
+          ["showFolderTags", "Показывать теги папок в разделе «Все»"],
+          ["startAtLogin", "Запускать вместе с системой"],
+          ...(data.startAtLogin
+            ? [["vpnAtLogin", "Включать VPN вместе с системой"]]
+            : []),
+        ] as ["showFolderTags" | "startAtLogin" | "vpnAtLogin", string][]
+      ).map(([key, label]) => (
+        <Panel key={key}>
+          <div className={controls["setting-row"]}>
             {label}
             <Switch
               aria-label={label}
@@ -54,8 +87,8 @@ export function SettingsPage({ data }: { data: Snapshot }) {
               onChange={(e) => patch({ [key]: e.target.checked })}
             />
           </div>
-        ))}
-      </Panel>
+        </Panel>
+      ))}
       <EngineSettings data={data} />
       <RefreshSettings data={data} />
       <TraySettings data={data} />
