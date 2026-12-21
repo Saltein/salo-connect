@@ -1,3 +1,4 @@
+import { probeQuality } from "./quality-probe.cjs";
 import { clashMonitor, serverLabel } from "./monitor-sources.cjs";
 import type { ConfigOptions } from "./types";
 import type {
@@ -162,7 +163,47 @@ export class SingBoxAdapter implements CoreAdapter {
             "Файл набора правил недоступен. Повторите импорт SRS",
           );
       }
-      await fs.writeFile(file, JSON.stringify(config, null, 2), {
+      const tags = new Set(
+        [...config.outbounds, ...config.endpoints].map((o) => o.tag),
+      );
+      const ids = params.profiles
+        .map((p) => p.id)
+        .filter((id) => tags.has("node-" + id));
+      const qualityPort = await freePort();
+      const password = randomBytes(32).toString("hex");
+      const users = ids.map((_, i) => ({ username: "probe" + i, password }));
+      const inbound = {
+        type: "http",
+        tag: "quality-in",
+        listen: "127.0.0.1",
+        listen_port: qualityPort,
+        users,
+      };
+      config.route.rules.unshift(
+        ...ids.map((id, i) => ({
+          inbound: ["quality-in"],
+          auth_user: [users[i].username],
+          action: "route",
+          outbound: "node-" + id,
+        })),
+        { inbound: ["quality-in"], action: "reject" },
+      );
+      const runtime = { ...config, inbounds: [...config.inbounds, inbound] };
+      const quality: NonNullable<CoreSession["quality"]> = {
+        ids,
+        run(id, q, speed, signal) {
+          const user = users[ids.indexOf(id)]?.username;
+          if (!user) throw Error("Выход отсутствует в сессии");
+          return probeQuality(
+            { port: qualityPort, user, secret: password },
+            id,
+            q,
+            speed,
+            signal,
+          );
+        },
+      };
+      await fs.writeFile(file, JSON.stringify(runtime, null, 2), {
         mode: 0o600,
       });
       try {
@@ -179,10 +220,10 @@ export class SingBoxAdapter implements CoreAdapter {
         (outbound) => outbound.tag === selectedOutbound,
       );
       const switchIds =
-        selector && "outbounds" in selector
+        selector && "outbounds" in selector && Array.isArray(selector.outbounds)
           ? selector.outbounds.map((tag) => tag.slice("node-".length))
           : [];
-      return { dir, file, controller, secret, switchIds };
+      return { dir, file, controller, secret, switchIds, quality };
     } catch (error) {
       await fs.rm(dir, { recursive: true, force: true });
       throw error;
@@ -230,8 +271,15 @@ export class SingBoxAdapter implements CoreAdapter {
     tun: boolean,
     signal: AbortSignal,
   ) {
-    const { dir, file, controller, secret, switchIds, effectiveOptions } =
-      await this.prepareWithCandidates(bin, params, tun, signal);
+    const {
+      dir,
+      file,
+      controller,
+      secret,
+      switchIds,
+      quality,
+      effectiveOptions,
+    } = await this.prepareWithCandidates(bin, params, tun, signal);
     let stopChild: (() => Promise<void>) | undefined;
     let exit: string | null = null;
     let diagnostic = "";
@@ -290,6 +338,7 @@ export class SingBoxAdapter implements CoreAdapter {
       );
       const handle: CoreSession = {
         engine: "sing-box",
+        quality,
         monitor: clashMonitor(controller, secret, servers),
         effectiveOptions,
         measure: (id: string, cancel: AbortSignal) =>

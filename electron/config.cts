@@ -76,7 +76,7 @@ function compileSingBoxConfig({
     .map((p) => ({
       ...p.outbound,
       tag: `node-${p.id}`,
-      domain_resolver: isIP(p.server) ? undefined : "bootstrap",
+      domain_resolver: p.groupNodes || isIP(p.server) ? undefined : "bootstrap",
     }));
   const rules: SingRule[] = [];
   if (compiled) {
@@ -150,6 +150,23 @@ function compileSingBoxConfig({
         domain_resolver: isIP(p.server) ? undefined : "bootstrap",
       })),
     outbounds: [
+      ...new Map(
+        active.flatMap((p) =>
+          (p.groupNodes ?? []).map(
+            (n) =>
+              [
+                n.tag,
+                {
+                  ...n,
+                  domain_resolver:
+                    typeof n.server === "string" && !isIP(n.server)
+                      ? "bootstrap"
+                      : undefined,
+                },
+              ] as const,
+          ),
+        ),
+      ).values(),
       ...nodes,
       ...(selector ? [selector] : []),
       ...(compiled?.groups ?? []),

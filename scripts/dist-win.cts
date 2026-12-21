@@ -30,7 +30,10 @@ async function main() {
       publish: "never",
     });
     if (!files.some(f => f.endsWith(".exe"))) throw Error("Сборка не создала установщик");
-    for (const file of files) {
+    // Channel metadata is written after the builder collects artifactPaths.
+    const manifest = path.join(staging, "latest.yml");
+    await fs.access(manifest);
+    for (const file of new Set([...files, manifest])) {
       const target = path.join(release, path.basename(file));
       await fs.rename(file, target);
       console.log(target);

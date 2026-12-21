@@ -1,4 +1,9 @@
-import type { MonitorSummary, MonitorPage, MonitorQuery, MonitorSettings } from "./monitor";
+import type {
+  MonitorSummary,
+  MonitorPage,
+  MonitorQuery,
+  MonitorSettings,
+} from "./monitor";
 import type {
   RoutingProfile,
   SetResource,
@@ -46,6 +51,10 @@ export interface XrayStatus {
 export interface Preferences {
   coreChoice?: CoreChoice;
   theme: "light" | "dark";
+  showFolderTags?: boolean;
+  startAtLogin?: boolean;
+  vpnAtLogin?: boolean;
+  showQualityDetails?: boolean;
   closeToTray: boolean;
   autoRefresh: boolean;
   interval: number;
@@ -87,7 +96,19 @@ export interface ServerSwitch {
     | "failed";
   metrics: SwitchMetrics;
 }
+export interface AppUpdate {
+  current: string;
+  version: string | null;
+  phase: "idle" | "checking" | "current" | "available" | "installing" | "error";
+  message: string;
+}
 export interface Snapshot extends Preferences {
+  appUpdate: AppUpdate;
+  canInstallAppUpdate: boolean;
+  quality?: import("./quality").QualitySettings;
+  qualityHistory?: import("./quality").QualityHistory;
+  probing?: boolean;
+  probeIds?: string[];
   routingProfiles: RoutingProfile[];
   appliedRouting: RoutingProfile | null;
   ruleSetInterval?: number;
@@ -158,6 +179,8 @@ export interface DesktopApi {
   removeRuleSet(id: string): Promise<void>;
   importRuleSet(): Promise<SetResource | null>;
 
+  checkAppUpdate(): Promise<void>;
+  installAppUpdate(version: string): Promise<void>;
   get(): Promise<Snapshot>;
   minimizeWindow(): Promise<void>;
   toggleMaximizeWindow(): Promise<void>;
@@ -179,7 +202,8 @@ export interface DesktopApi {
   chooseCore(kind?: CoreKind): Promise<string | null>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  ping(id?: string): Promise<Ping[]>;
+  qualitySettings(settings: import("./quality").QualitySettings): Promise<void>;
+  ping(id?: string | string[], throughput?: boolean): Promise<Ping[]>;
   cancelPing(): Promise<void>;
   openReleases(kind?: CoreKind): Promise<void>;
   openData(): Promise<string>;

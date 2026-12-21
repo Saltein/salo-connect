@@ -5,6 +5,11 @@ import s from "./ServerRow.module.scss";
 interface Props {
   profile: Profile;
   result?: Ping;
+  folderOpen: boolean;
+  onFolder(): void;
+  favorite: boolean;
+  canFavorite: boolean;
+  onFavorite(): void;
   selected: boolean;
   canSelect: boolean;
   canProbe: boolean;
@@ -13,6 +18,11 @@ interface Props {
 }
 export function ServerRow({
   profile,
+  folderOpen,
+  onFolder,
+  favorite,
+  canFavorite,
+  onFavorite,
   result,
   selected,
   canSelect,
@@ -37,10 +47,30 @@ export function ServerRow({
         <span className={s["server-name"]}>
           <b>{profile.name}</b>
           <small>
-            {profile.type.toUpperCase()} · {profile.server}:{profile.port}
+            {profile.type.toUpperCase()}
+            {profile.server && " · " + profile.server + ":" + profile.port}
           </small>
         </span>
         <span className={s.radio} />
+      </button>
+      <button
+        className={s["icon-btn"]}
+        disabled={!canFavorite}
+        aria-label="Избранное"
+        aria-pressed={favorite}
+        onClick={onFavorite}
+      >
+        {favorite ? "★" : "☆"}
+      </button>
+      <button
+        className={s["icon-btn"]}
+        disabled={!canFavorite}
+        aria-expanded={folderOpen}
+        aria-label={"Выбрать папки для " + profile.name}
+        title="Выбрать папки"
+        onClick={onFolder}
+      >
+        <Icon name="folder" size={17} />
       </button>
       <span className={[s.ping, latencyStyle].join(" ")}>{latency}</span>
       <button

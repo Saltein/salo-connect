@@ -1,3 +1,13 @@
+import { AppInstaller } from "./platform/app-installer.cjs";
+import { AppUpdateService } from "./app-update.cjs";
+import { loginFlag, registerLoginStart } from "./platform/login-start.cjs";
+import {
+  qualityDefaults,
+  type QualitySample,
+  type QualitySettings,
+} from "../src/shared/api/quality";
+import { readQuality, SmartServerSelector } from "./smart-server-selector.cjs";
+import { isDeepStrictEqual } from "node:util";
 import { NetworkMonitor } from "./network-monitor.cjs";
 import { MonitorStore } from "./monitor-store.cjs";
 import { readProfile } from "./profile-routing.cjs";
@@ -91,6 +101,15 @@ let window: BrowserWindow | null,
 const send = <K extends keyof Events>(name: K, value: Events[K]) => {
   if (window && !window.isDestroyed()) window.webContents.send(name, value);
 };
+const appUpdates = new AppUpdateService(app.getVersion(), publish);
+let updateTimer: NodeJS.Timeout | undefined;
+let appInstaller: AppInstaller | null = null;
+let installOnShutdown = false;
+const smart = new SmartServerSelector();
+let testing = false,
+  cancelled = false,
+  nextBackground = 0;
+let backgroundTick: (() => Promise<void>) | undefined;
 function publicState(): Snapshot {
   const {
     profiles,
@@ -104,8 +123,12 @@ function publicState(): Snapshot {
     profiles: profiles.map(publicProfile),
     ruleSets: ruleSets.map(({ remote: _source, ...item }) => item),
     platform: process.platform,
+    appUpdate: appUpdates.state,
+    canInstallAppUpdate: !!appInstaller,
     secure: store.secure,
     coreVersion,
+    probing: testing,
+    probeIds: core?.probeIds,
     engineProblems,
     engineVersions: versions,
     state,
@@ -232,6 +255,12 @@ function schedule() {
   timer = setInterval(() => {
     void refreshDue();
     void updateSetsDue();
+    void backgroundTick?.().catch(() =>
+      send("notice", {
+        type: "error",
+        text: "Фоновая проверка серверов не завершена",
+      }),
+    );
   }, 60000);
 }
 async function refreshDue() {
@@ -280,6 +309,10 @@ async function connectSelected() {
   if (loadingError) throw Error(loadingError);
   if (updating) throw Error("Дождитесь обновления");
   if (!coreVersion) throw Error("Выберите VPN-ядро в настройках");
+  if (testing) {
+    cancelled = true;
+    await core.probe?.cancel();
+  }
   return network.connect();
 }
 
@@ -437,8 +470,10 @@ function createWindow() {
 // Source launches before 1.1.0 used the npm package name for Electron's profile.
 if (!app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
   const legacyDir = path.join(app.getPath("appData"), "quattro-desktop-client");
-  if (existsSync(path.join(legacyDir, "settings.json")) &&
-      !existsSync(path.join(app.getPath("userData"), "settings.json"))) {
+  if (
+    existsSync(path.join(legacyDir, "settings.json")) &&
+    !existsSync(path.join(app.getPath("userData"), "settings.json"))
+  ) {
     app.setPath("userData", legacyDir);
     app.setPath("sessionData", legacyDir);
   }
@@ -529,7 +564,10 @@ if (!app.requestSingleInstanceLock()) {
       );
       network = new PlatformNetworkService(
         () => connection.connect(),
-        () => core.stop(),
+        () => {
+          cancelled = true;
+          return core.stop();
+        },
       );
       for (const binary of [store.data.corePath, store.data.xrayPath]) {
         if (binary)
@@ -721,6 +759,23 @@ if (!app.requestSingleInstanceLock()) {
         if (r.canceled) return null;
         return mutate(() => sets.importFile(r.filePaths[0]));
       });
+      appInstaller = AppInstaller.detect(app.isPackaged);
+      register("checkAppUpdate", (...args) => {
+        if (args.length) throw Error("Лишние параметры проверки");
+        return appUpdates.check();
+      });
+      register("installAppUpdate", (...args) => {
+        const [version] = args;
+        if (args.length !== 1 || typeof version !== "string" || !appInstaller)
+          throw Error("Установка доступна в упакованном приложении");
+        const installer = appInstaller;
+        return appUpdates.install(version, async () => {
+          await installer.download(version);
+          if (shuttingDown) return;
+          installOnShutdown = true;
+          app.quit();
+        });
+      });
       register("get", () => publicState());
       register("window-minimize", () => window?.minimize());
       register("window-toggle-maximize", () => {
@@ -790,7 +845,10 @@ if (!app.requestSingleInstanceLock()) {
           };
         }),
       );
-      register("select", async (id, mode = "preserve") => {
+      async function selectServer(
+        id: string,
+        mode: import("../src/shared/api/contracts").SwitchMode = "preserve",
+      ) {
         if (
           typeof id !== "string" ||
           !["preserve", "new-connections", "force"].includes(mode)
@@ -806,6 +864,10 @@ if (!app.requestSingleInstanceLock()) {
             throw Error("Сервер не найден");
           await save({ ...store.data, selectedId: id });
         });
+      }
+      register("select", async (id, mode) => {
+        await selectServer(id, mode);
+        smart.changed();
       });
       register("settings", async (patch) => {
         if (!patch || typeof patch !== "object" || Array.isArray(patch))
@@ -893,10 +955,34 @@ if (!app.requestSingleInstanceLock()) {
               throw Error("Некорректный интервал");
             d.interval = patch.interval;
           }
+          for (const key of [
+            "showFolderTags",
+            "startAtLogin",
+            "vpnAtLogin",
+          ] as const) {
+            if (!(key in patch)) continue;
+            if (typeof patch[key] !== "boolean")
+              throw Error("Некорректный переключатель настроек");
+            d[key] = patch[key];
+          }
+          if (!d.startAtLogin) d.vpnAtLogin = false;
+          if ("showQualityDetails" in patch) {
+            if (typeof patch.showQualityDetails !== "boolean")
+              throw Error("Некорректная настройка подробностей проверки");
+            d.showQualityDetails = patch.showQualityDetails;
+          }
           if (typeof patch.closeToTray === "boolean")
             d.closeToTray = patch.closeToTray;
           if (patch.theme) d.theme = patch.theme;
-          await save(d);
+          const oldStart = store.data.startAtLogin === true;
+          const changed = oldStart !== (d.startAtLogin === true);
+          if (changed) await registerLoginStart(d.startAtLogin === true);
+          try {
+            await save(d);
+          } catch (error) {
+            if (changed) await registerLoginStart(oldStart);
+            throw error;
+          }
           if ("theme" in patch) nativeTheme.themeSource = d.theme;
         });
       });
@@ -970,36 +1056,173 @@ if (!app.requestSingleInstanceLock()) {
       });
       register("connect", connectSelected);
       register("disconnect", () => network.disconnect());
-      register("ping", async (id) => {
-        if (installing) throw Error("Дождитесь установки VPN-ядра");
-        if (id !== undefined && typeof id !== "string")
-          throw Error("Некорректный ID сервера");
-        const d = store.data;
-        const profiles = id
-          ? d.profiles.filter((p) => p.id === id)
-          : d.profiles;
-        if (!profiles.length) throw Error("Нет серверов для проверки");
-        const pending = core.ping(
-          d.corePath,
-          profiles,
-          (r) => send("ping-result", r),
-          (group) => {
-            const xray =
-              d.coreChoice === "xray" ||
-              (d.coreChoice !== "sing-box" &&
-                (!d.corePath || group.some((p) => p.nativeXray)));
-            const binary = xray ? d.xrayPath : d.corePath;
-            if (!binary)
-              throw Error(
-                "Выберите " + (xray ? "Xray" : "sing-box") + " в настройках",
-              );
-            return binary;
-          },
-        );
-        updateTrayMenu();
-        return pending.finally(updateTrayMenu);
+      const resources = (q: QualitySettings) => [
+        q.httpsUrl,
+        q.httpUrl,
+        q.services,
+        q.downloadUrl,
+      ];
+      register("qualitySettings", (input) =>
+        mutate(async () => {
+          const d = store.data;
+          const q = readQuality(
+            input,
+            new Set(d.profiles.map((p) => p.id)),
+            d.quality?.groups.map((g) => g.name),
+          );
+          const sameResources = isDeepStrictEqual(
+            resources(q),
+            resources(d.quality ?? qualityDefaults),
+          );
+          await save({
+            ...d,
+            quality: q,
+            qualityHistory: sameResources ? d.qualityHistory : {},
+          });
+          nextBackground = 0;
+        }),
+      );
+      async function testServers(
+        scope?: string | string[],
+        speed = false,
+        background = false,
+      ) {
+        if (
+          typeof speed !== "boolean" ||
+          (scope !== undefined &&
+            typeof scope !== "string" &&
+            !Array.isArray(scope))
+        )
+          throw Error("Некорректный запрос проверки");
+        if (testing || installing || updating || loadingError || shuttingDown)
+          throw Error("Проверка сейчас недоступна");
+        const sessionStart = state.startedAt;
+        const d = store.data,
+          q = d.quality ?? qualityDefaults;
+        const ids =
+          scope === undefined
+            ? d.profiles.map((p) => p.id)
+            : typeof scope === "string"
+              ? [scope]
+              : scope;
+        const allowed = new Set(core.probeIds ?? d.profiles.map((p) => p.id));
+        if (
+          !ids.length ||
+          ids.length > d.profiles.length ||
+          ids.some((id) => !allowed.has(id))
+        )
+          throw Error("Список содержит недоступный для проверки выход");
+        if (speed && (!q.downloadUrl || ids.length !== 1))
+          throw Error("Для теста загрузки выберите один сервер и HTTPS-ресурс");
+        const requested = new Set(ids);
+        const profiles = d.profiles.filter((p) => requested.has(p.id));
+        const samples: QualitySample[] = [];
+        testing = true;
+        cancelled = false;
+        publish();
+        try {
+          const results = await core.ping(
+            d.corePath,
+            profiles,
+            (r) => {
+              send("ping-result", r);
+            },
+            (group) => {
+              const xray =
+                d.coreChoice === "xray" ||
+                (d.coreChoice !== "sing-box" &&
+                  (!d.corePath || group.some((p) => p.nativeXray)));
+              const binary = xray ? d.xrayPath : d.corePath;
+              if (!binary) throw Error("Выберите VPN-ядро в настройках");
+              return binary;
+            },
+            { settings: q, speed, onSample: (r) => samples.push(r) },
+          );
+          if (samples.length && !shuttingDown)
+            await mutate(async () => {
+              const latest = store.data;
+              if (
+                !isDeepStrictEqual(
+                  resources(q),
+                  resources(latest.quality ?? qualityDefaults),
+                )
+              )
+                return;
+              const history = { ...latest.qualityHistory };
+              for (const row of samples)
+                history[row.id] = [...(history[row.id] ?? []).slice(-23), row];
+              await save({ ...latest, qualityHistory: history });
+            });
+          const current = store.data;
+          const configured = q.groups.find((g) => g.name === q.group);
+          const pool = [...allowed].filter(
+            (id) =>
+              (!configured || configured.ids.includes(id)) &&
+              (!state.tunnelRunning ||
+                id === d.selectedId ||
+                state.guardedReconnect ||
+                state.switchableIds?.includes(id)),
+          );
+          const completed = new Set(samples.map((s) => s.id));
+          if (
+            !cancelled &&
+            !shuttingDown &&
+            sessionStart === state.startedAt &&
+            current.selectedId === d.selectedId &&
+            isDeepStrictEqual(current.quality, q) &&
+            pool.every((id) => completed.has(id))
+          ) {
+            await smart.apply(
+              pool,
+              current.selectedId,
+              current.qualityHistory ?? {},
+              q,
+              selectServer,
+            );
+          }
+          return results;
+        } finally {
+          testing = false;
+          if (background || scope === undefined)
+            nextBackground = Date.now() + q.intervalMinutes * 60000;
+          publish();
+        }
+      }
+      register("ping", (ids, speed) => testServers(ids, speed));
+      register("cancel-ping", async () => {
+        cancelled = true;
+        await core.probe?.cancel();
       });
-      register("cancel-ping", () => core.probe?.cancel());
+      backgroundTick = async () => {
+        const d = store.data,
+          q = d.quality ?? qualityDefaults;
+        if (
+          (!q.background && q.mode === "Off") ||
+          Date.now() < nextBackground ||
+          testing ||
+          updating ||
+          installing ||
+          !coreVersion ||
+          loadingError ||
+          shuttingDown ||
+          (core.active && core.phase !== "connected")
+        )
+          return;
+        const ids = (core.probeIds ?? d.profiles.map((p) => p.id)).filter(
+          (id) =>
+            !q.group ||
+            q.groups.find((g) => g.name === q.group)?.ids.includes(id),
+        );
+        if (
+          ids.length &&
+          ids.some(
+            (id) =>
+              Date.now() - (d.qualityHistory?.[id]?.at(-1)?.at ?? 0) >=
+              q.intervalMinutes * 60000,
+          )
+        )
+          await testServers(ids, false, true);
+      };
       register("open-releases", (kind = "sing-box") => {
         if (kind !== "sing-box" && kind !== "xray")
           throw Error("Неизвестное ядро");
@@ -1035,7 +1258,23 @@ if (!app.requestSingleInstanceLock()) {
       );
       createWindow();
       ensureTray();
+      void appUpdates.check();
+      updateTimer = setInterval(() => {
+        if (!shuttingDown) void appUpdates.check();
+      }, 60 * 60 * 1000);
       schedule();
+      if (
+        process.argv.includes(loginFlag) &&
+        !loadingError &&
+        store.data.startAtLogin === true &&
+        store.data.vpnAtLogin === true
+      ) {
+        try {
+          await connectSelected();
+        } catch (e) {
+          dialog.showErrorBox("Автоподключение VPN", scrub(errorMessage(e)));
+        }
+      }
       void refreshDue();
     })
     .catch((e) => {
@@ -1045,6 +1284,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", () => {
+  clearInterval(updateTimer);
   monitor?.stop();
   destroyTray();
 });
@@ -1060,10 +1300,18 @@ app.on("before-quit", (e) => {
   core
     .stop()
     .then(() => {
-      quitting = true;
-      app.quit();
+      if (installOnShutdown) {
+        installOnShutdown = false;
+        appInstaller!.launch();
+        quitting = true;
+      } else {
+        quitting = true;
+        app.quit();
+      }
     })
     .catch((e) => {
+      if (appUpdates.state.phase === "installing") appUpdates.failInstall();
+      installOnShutdown = false;
       shuttingDown = false;
       setControl = new AbortController();
       updateTrayMenu();
@@ -1071,7 +1319,7 @@ app.on("before-quit", (e) => {
       showWindow();
       dialog.showErrorBox(
         appName,
-        `Не удалось остановить VPN. ${scrub(errorMessage(e))}`,
+        `Не удалось завершить работу приложения. ${scrub(errorMessage(e))}`,
       );
     });
 });

@@ -23,6 +23,8 @@ export interface Commands extends Pick<
   | "monitorSettings"
   | "monitorClear"
   | "monitorClose"
+  | "checkAppUpdate"
+  | "installAppUpdate"
   | "get"
   | "refresh"
   | "removeSubscription"
@@ -32,6 +34,7 @@ export interface Commands extends Pick<
   | "processes"
   | "connect"
   | "disconnect"
+  | "qualitySettings"
   | "ping"
   | "clear"
 > {

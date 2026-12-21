@@ -1,4 +1,5 @@
-import { importNativeXray } from "./xray-native.cjs";
+import { providerGroups } from "./provider-groups.cjs";
+import { fields, importNativeXray } from "./xray-native.cjs";
 import { errorMessage } from "./errors";
 import type { StoredProfile } from "./types";
 type ProviderRecord = Record<string, any>;
@@ -205,10 +206,11 @@ function parseUri(line: string) {
     case "vless":
       if (
         q.get("type") === "xhttp" ||
+        (q.get("type") === "grpc" && q.get("mode") === "multi") ||
         (q.get("encryption") && q.get("encryption") !== "none")
       ) {
         const network = q.get("type") || "tcp";
-        if (!["xhttp", "tcp", "raw"].includes(network))
+        if (!["xhttp", "tcp", "raw", "grpc"].includes(network))
           throw Error(
             "Для этого сочетания транспорта и VLESS encryption импортируйте нативный Xray JSON",
           );
@@ -229,6 +231,16 @@ function parseUri(line: string) {
           "allowInsecure",
           "insecure",
         ]);
+        if (network === "grpc") {
+          supported.add("serviceName");
+          supported.add("authority");
+          if (!["", "multi", "gun"].includes(q.get("mode") ?? ""))
+            throw Error("Неподдерживаемый режим gRPC");
+        }
+        if (network === "xhttp") supported.add("extra");
+        if (q.getAll("headerType").every((v) => !v || v === "none"))
+          supported.add("headerType");
+        if (q.getAll("pqv").every((v) => !v)) supported.add("pqv");
         if ([...q.keys()].some((k) => !supported.has(k)))
           throw Error(
             "Неподдерживаемые параметры VLESS. Импортируйте нативный Xray JSON",
@@ -241,6 +253,18 @@ function parseUri(line: string) {
           serverName: t?.server_name,
           fingerprint: t?.utls?.fingerprint,
         };
+        let extra;
+        if (network === "xhttp" && q.get("extra")) {
+          try {
+            extra = fields(
+              JSON.parse(q.get("extra")!),
+              "xPaddingBytes noGRPCHeader noSSEHeader",
+              "XHTTP extra",
+            );
+          } catch {
+            throw Error("Некорректные или неподдерживаемые поля XHTTP extra");
+          }
+        }
         const streamSettings = {
           network,
           security,
@@ -255,12 +279,21 @@ function parseUri(line: string) {
                   spiderX: q.get("spx") ?? undefined,
                 }
               : undefined,
+          grpcSettings:
+            network === "grpc"
+              ? {
+                  serviceName: q.get("serviceName") ?? q.get("path") ?? "",
+                  authority: q.get("authority") ?? undefined,
+                  multiMode: q.get("mode") === "multi",
+                }
+              : undefined,
           xhttpSettings:
             network === "xhttp"
               ? {
                   host: q.get("host") ?? undefined,
                   path: q.get("path") || "/",
                   mode: q.get("mode") || "auto",
+                  ...extra,
                 }
               : undefined,
         };
@@ -491,6 +524,9 @@ function parseSubscription(body: string) {
   if (s.length > 8_000_000) throw Error("Слишком большая подписка");
   let singSource: string | undefined;
   let singPolicy = false;
+  let rawGroups: unknown;
+  const members = new Map<string, StoredProfile>();
+  const ambiguous = new Set<string>();
   let entries: any[] = [],
     kind = "uri",
     warnings = [];
@@ -541,15 +577,18 @@ function parseSubscription(body: string) {
       singSource = createHash("sha256").update(original).digest("hex");
       singPolicy = !!j.route && Object.keys(j.route).length > 0;
       entries = j.outbounds.filter((x: ProviderRecord) => TYPES.has(x.type));
+      rawGroups = j.outbounds;
       kind = "sing";
     } else if (Array.isArray(j?.proxies)) {
       entries = j.proxies;
+      rawGroups = j["proxy-groups"];
       kind = "clash";
     } else throw Error("Неизвестный JSON формат");
   } else if (/^\s*proxies\s*:/m.test(s)) {
     const j = require("yaml").parse(s, { maxAliasCount: 20 });
     if (!Array.isArray(j.proxies)) throw Error("Некорректный Clash YAML");
     entries = j.proxies;
+    rawGroups = j["proxy-groups"];
     kind = "clash";
   } else {
     entries = s
@@ -567,6 +606,11 @@ function parseSubscription(body: string) {
           : kind === "clash"
             ? fromClash(x)
             : fromSing(x);
+      const tag = kind === "sing" ? x.tag : x.name;
+      if (typeof tag === "string" && !x.detour && !x["dialer-proxy"]) {
+        if (members.has(tag)) ambiguous.add(tag);
+        members.set(tag, p);
+      }
       if (!ids.has(p.id)) {
         if (singSource) {
           p.sourceDocument = singSource;
@@ -584,6 +628,12 @@ function parseSubscription(body: string) {
       );
     }
   }
+  for (const tag of ambiguous) members.delete(tag);
+  profiles.push(
+    ...providerGroups(rawGroups, kind === "clash", members, warnings).map(
+      (p) => ({ ...p, sourceDocument: singSource }),
+    ),
+  );
   if (!profiles.length)
     throw Error(
       `Не найдено поддерживаемых серверов. ${warnings.slice(0, 3).join("; ")}`,

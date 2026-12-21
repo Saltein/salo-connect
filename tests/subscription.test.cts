@@ -183,3 +183,34 @@ test(
     assert.equal(p.profiles[0].outbound.transport?.path, "/ws");
   },
 );
+
+test("EasyGo-style VLESS records preserve native transport options", () => {
+  const base = `vless://${uuid}@vpn.example:443?security=tls&`;
+  const grpc =
+    "type=grpc&mode=multi&serviceName=foo%2Fbar&authority=grpc.example";
+  const xhttp =
+    "type=xhttp&headerType=none&pqv=&extra=" +
+    encodeURIComponent(
+      JSON.stringify({ xPaddingBytes: "100-200", noGRPCHeader: true }),
+    );
+  const result = parseSubscription(
+    [
+      base + grpc,
+      base + xhttp,
+      base + xhttp.replace("none", "http"),
+      base + "type=xhttp&extra=%7B%22downloadSettings%22%3A%7B%7D%7D",
+    ].join("\n"),
+  );
+  assert.equal(result.warnings.length, 2);
+  assert.equal(result.profiles.length, 2);
+  const [g, x] = result.profiles.map(
+    (p) => JSON.parse(p.nativeXray!).outbounds[0].streamSettings,
+  );
+  assert.deepEqual(g.grpcSettings, {
+    serviceName: "foo/bar",
+    authority: "grpc.example",
+    multiMode: true,
+  });
+  assert.equal(x.xhttpSettings.xPaddingBytes, "100-200");
+  assert.equal(x.xhttpSettings.noGRPCHeader, true);
+});

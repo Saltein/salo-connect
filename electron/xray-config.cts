@@ -19,6 +19,8 @@ export interface XrayOutbound {
   settings?: Fields;
   streamSettings?: Fields;
 }
+export const qualityUser = (id: string) =>
+  "q-" + Buffer.from(id).toString("base64url");
 export interface XrayRule extends Fields {
   ruleTag: string;
 }
@@ -335,6 +337,43 @@ export function compileXray(
       targets.set(id, out.tag);
     }
   }
+  const probes = new Map(targets);
+  if (native) {
+    const exits = native.parsed.filter((p) => p.server);
+    if (exits.length === 1 && !native.hasPolicy)
+      probes.set(chosen.id, exits[0].tag);
+    else
+      probes.set(
+        chosen.id,
+        native.parsed[0].server ? native.parsed[0].tag : "block",
+      );
+  }
+  if (probe?.qualityPort) {
+    for (const p of o.profiles) {
+      if (targets.has(p.id) || !probe.ids?.includes(p.id)) continue;
+      try {
+        let out: XrayOutbound;
+        if (p.nativeXray) {
+          const n = nativePolicy(p.nativeXray);
+          if (
+            n.hasPolicy ||
+            n.dns ||
+            n.parsed.length !== 1 ||
+            !n.parsed[0].server
+          )
+            continue;
+          const { server: _host, port: _port, ...node } = n.parsed[0];
+          out = { ...node, tag: "node-" + p.id };
+        } else out = translate(p);
+        outbounds.push(out);
+        probes.set(p.id, out.tag);
+      } catch {
+        /* Optional probes only cover representable outbounds. */
+      }
+    }
+  }
+  for (const id of probes.keys())
+    if (!probe?.ids?.includes(id)) probes.delete(id);
   function action(a: RoutingAction, owner: string) {
     if (a.type === "group" || a.type === "auto") {
       const selector = a.ids.map((id) => targets.get(id)!);
@@ -387,18 +426,72 @@ export function compileXray(
         incompatible("конфигурация превышает лимит правил");
     }
   }
-  if (probe)
+  // Reproduce provider routing for a compound profile. A direct/DNS branch
+  // cannot establish VPN availability, so reject that diagnostic request.
+  function diagnosticRules(
+    id: string,
+    match: Fields,
+    ruleTag: string,
+    fallback: string,
+  ): XrayRule[] {
+    const tail = { ...match, ruleTag, outboundTag: fallback };
+    if (!native?.hasPolicy || id !== chosen!.id) return [tail];
+    const vpn = new Set(
+      native.parsed.filter((p) => p.server).map((p) => p.tag),
+    );
+    return [
+      ...native.rules.map((r, i) => {
+        const pool = native.balancers.find((b) => b.tag === r.balancerTag);
+        const tunneled = r.outboundTag
+          ? vpn.has(r.outboundTag)
+          : pool &&
+            pool.members.every((t) => vpn.has(t)) &&
+            (!pool.fallbackTag || vpn.has(pool.fallbackTag));
+        return {
+          ...r,
+          ...match,
+          ruleTag: ruleTag + "-" + i,
+          outboundTag: tunneled ? r.outboundTag : "block",
+          balancerTag: tunneled ? r.balancerTag : undefined,
+        };
+      }),
+      tail,
+    ];
+  }
+  if (probe) {
+    // Match the fixed destination before evaluating native domain/IP rules.
+    // The unrestricted rules below belong only to the authenticated quality listener.
+    const fixed =
+      probes.get(chosen.id) ??
+      (native && !native.parsed[0].server ? "block" : targets.get(chosen.id)!);
     rules.unshift(
       {
         ruleTag: "system-probe",
         inboundTag: ["probe"],
         domain: ["full:" + probeHost],
         port: 443,
-        outboundTag: targets.get(chosen.id),
+        outboundTag: fixed,
       },
       {
         ruleTag: "system-probe-deny",
         inboundTag: ["probe"],
+        outboundTag: "block",
+      },
+    );
+  }
+  if (probe?.qualityPort)
+    rules.unshift(
+      ...[...probes].flatMap(([id, tag]) =>
+        diagnosticRules(
+          id,
+          { inboundTag: ["quality-in"], user: [qualityUser(id)] },
+          "quality-" + id,
+          tag,
+        ),
+      ),
+      {
+        ruleTag: "quality-deny",
+        inboundTag: ["quality-in"],
         outboundTag: "block",
       },
     );
@@ -470,6 +563,22 @@ export function compileXray(
       ],
     },
     inbounds: [
+      ...(probe?.qualityPort && probes.size
+        ? [
+            {
+              tag: "quality-in",
+              protocol: "http",
+              port: probe.qualityPort,
+              listen: "127.0.0.1",
+              settings: {
+                accounts: [...probes.keys()].map((id) => ({
+                  user: qualityUser(id),
+                  pass: probe.secret,
+                })),
+              },
+            },
+          ]
+        : []),
       ...(probe
         ? [
             {
@@ -518,14 +627,16 @@ export function compileXray(
       rules,
       balancers,
     },
-    observatory: observed.size
-      ? {
-          subjectSelector: [...observed],
-          probeURL: "https://www.gstatic.com/generate_204",
-          probeInterval: "3m",
-          enableConcurrency: true,
-        }
-      : undefined,
+    observatory:
+      native?.observatory ??
+      (observed.size
+        ? {
+            subjectSelector: [...observed],
+            probeURL: "https://www.gstatic.com/generate_204",
+            probeInterval: "3m",
+            enableConcurrency: true,
+          }
+        : undefined),
   };
 }
 export type XrayConfig = ReturnType<typeof compileXray>;

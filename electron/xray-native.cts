@@ -1,3 +1,4 @@
+import { resource } from "./smart-server-selector.cjs";
 import { isIP } from "node:net";
 import { createHash } from "node:crypto";
 import { NetworkError } from "./errors";
@@ -24,7 +25,10 @@ function list(value: unknown, context: string): unknown[] {
   return value;
 }
 function tag(value: unknown) {
-  if (typeof value !== "string" || !/^[a-zA-Z0-9._-]{1,100}$/.test(value))
+  if (
+    typeof value !== "string" ||
+    !/^[a-zA-Z0-9._-][a-zA-Z0-9 ._-]{0,99}$/.test(value)
+  )
     return incompatible("некорректный тег провайдера");
   return value;
 }
@@ -159,7 +163,27 @@ function outbound(value: unknown, i: number) {
       scalars(s.httpupgradeSettings, "host path", "HTTPUpgrade");
     if (s.hysteriaSettings)
       scalars(s.hysteriaSettings, "version auth udpIdleTimeout", "Hysteria2");
-    if (s.xhttpSettings) scalars(s.xhttpSettings, "host path mode", "XHTTP");
+    if (s.xhttpSettings) {
+      const x = scalars(
+        s.xhttpSettings,
+        "host path mode xPaddingBytes noGRPCHeader noSSEHeader",
+        "XHTTP",
+      );
+      for (const flag of [x.noGRPCHeader, x.noSSEHeader])
+        if (flag !== undefined && typeof flag !== "boolean")
+          incompatible("флаг XHTTP");
+      if (
+        x.xPaddingBytes !== undefined &&
+        !(
+          (typeof x.xPaddingBytes === "number" &&
+            Number.isSafeInteger(x.xPaddingBytes) &&
+            x.xPaddingBytes >= 0) ||
+          (typeof x.xPaddingBytes === "string" &&
+            /^\d+(-\d+)?$/.test(x.xPaddingBytes))
+        )
+      )
+        incompatible("диапазон xPaddingBytes");
+    }
     streamSettings = s;
   }
   return {
@@ -235,7 +259,7 @@ function nativeDns(value: unknown) {
 export function nativePolicy(source: string) {
   const doc = fields(
     JSON.parse(source.trim()),
-    "remarks outbounds routing log inbounds api stats policy dns",
+    "remarks outbounds routing log inbounds api stats policy dns observatory",
     "конфигурации провайдера",
   );
   // These sections are owned by the client. A provider policy with semantics
@@ -262,6 +286,58 @@ export function nativePolicy(source: string) {
   const domainStrategy = String(routing.domainStrategy ?? "AsIs");
   if (!["AsIs", "IPIfNonMatch", "IPOnDemand"].includes(domainStrategy))
     incompatible("неизвестная стратегия DNS маршрутизации");
+  let observatory:
+    | {
+        subjectSelector: string[];
+        probeURL?: string;
+        probeInterval?: string;
+        enableConcurrency?: boolean;
+      }
+    | undefined;
+  if (doc.observatory !== undefined) {
+    const obs = fields(
+      doc.observatory,
+      "subjectSelector probeURL probeInterval enableConcurrency",
+      "observatory",
+    );
+    const subjects = list(obs.subjectSelector, "subjectSelector").map(
+      (value) => "provider-" + tag(value),
+    );
+    if (
+      !subjects.length ||
+      subjects.some(
+        (prefix) => !parsed.some((p) => p.server && p.tag.startsWith(prefix)),
+      ) ||
+      parsed.some(
+        (p) => !p.server && subjects.some((prefix) => p.tag.startsWith(prefix)),
+      )
+    )
+      incompatible("observatory требует выходы VPN");
+    if (
+      obs.probeInterval !== undefined &&
+      (typeof obs.probeInterval !== "string" ||
+        !/^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$/.test(obs.probeInterval))
+    )
+      incompatible("интервал observatory");
+    if (
+      obs.enableConcurrency !== undefined &&
+      typeof obs.enableConcurrency !== "boolean"
+    )
+      incompatible("параллелизм observatory");
+    let probeURL;
+    try {
+      probeURL =
+        obs.probeURL === undefined ? undefined : resource(obs.probeURL);
+    } catch {
+      incompatible("URL observatory");
+    }
+    observatory = {
+      subjectSelector: subjects,
+      probeURL,
+      probeInterval: obs.probeInterval,
+      enableConcurrency: obs.enableConcurrency,
+    };
+  }
   const balancers = list(routing.balancers ?? [], "balancers").map((raw) => {
     const b = fields(raw, "tag selector strategy fallbackTag", "balancer");
     const selector = list(b.selector, "selector").map(
@@ -277,8 +353,8 @@ export function nativePolicy(source: string) {
       "стратегии балансировщика",
     );
     if (
-      !["random", "roundRobin", "roundrobin"].includes(
-        String(strategy.type ?? "random"),
+      !["random", "roundrobin", ...(observatory ? ["leastping"] : [])].includes(
+        String(strategy.type ?? "random").toLowerCase(),
       )
     )
       incompatible("стратегия балансировщика требует observatory");
@@ -340,7 +416,13 @@ export function nativePolicy(source: string) {
     balancers,
     dns,
     domainStrategy,
-    hasPolicy: !!(rules.length || balancers.length || routing.domainStrategy),
+    observatory,
+    hasPolicy: !!(
+      observatory ||
+      rules.length ||
+      balancers.length ||
+      routing.domainStrategy
+    ),
   };
 }
 export function importNativeXray(source: string): StoredProfile {

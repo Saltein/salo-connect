@@ -4,6 +4,8 @@ import { once } from "node:events";
 import type { Ping } from "../src/shared/api/contracts";
 export const probeHost = "www.gstatic.com";
 export interface XrayProbe {
+  qualityPort?: number;
+  ids?: string[];
   port: number;
   secret: string;
 }

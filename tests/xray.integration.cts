@@ -42,7 +42,14 @@ test("official Xray validates translated URI, native XHTTP and proxy transports"
   const uuid = "00000000-0000-4000-8000-000000000001";
   const cases = [
     parseUri(
-      "vless://" + uuid + "@127.0.0.1:443?security=tls&type=xhttp&mode=auto",
+      "vless://" +
+        uuid +
+        "@127.0.0.1:443?security=tls&type=xhttp&mode=auto&headerType=none&extra=%7B%22xPaddingBytes%22%3A%22100-200%22%7D",
+    ),
+    parseUri(
+      "vless://" +
+        uuid +
+        "@127.0.0.1:443?security=tls&type=grpc&mode=multi&serviceName=test&authority=test.example",
     ),
     parseUri(
       "vless://" +

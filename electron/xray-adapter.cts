@@ -1,3 +1,4 @@
+import { probeQuality } from "./quality-probe.cjs";
 import { spawn, execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { freePort } from "./net.cjs";
@@ -8,7 +9,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { CoreAdapter, CoreSession } from "./core-adapter.cjs";
-import { compileXray, runtimeRouting } from "./xray-config.cjs";
+import { compileXray, runtimeRouting, qualityUser } from "./xray-config.cjs";
 import type { LinuxReconnect } from "./platform/linux-reconnect.cjs";
 import { XrayControl, type Call } from "./xray-control.cjs";
 import { incompatible } from "./xray-native.cjs";
@@ -241,29 +242,37 @@ export class XrayAdapter implements CoreAdapter {
         );
       const address = "unix://" + socket;
       const probe = {
+        qualityPort: await freePort(),
+        ids: options.profiles.map((p) => p.id),
         port: await freePort(),
         secret: randomBytes(32).toString("hex"),
       };
       const link = tun ? this.reconnect?.nextTun() : undefined;
-      const config = compileXray(
-        options,
-        socket + (process.platform === "linux" ? ",0600" : ""),
-        tun,
-        process.platform,
-        link,
-        probe,
-        tun && this.monitorEnabled(),
-      );
       const file = path.join(dir, "config.json");
-      await fs.writeFile(
-        file,
-        JSON.stringify({ ...config, routing: runtimeRouting(config) }),
-        {
-          mode: 0o600,
-          flag: "wx",
-        },
-      );
-      await run(binary, ["run", "-test", "-c", file], signal, dir);
+      const validate = async () => {
+        const config = compileXray(
+          options,
+          socket + (process.platform === "linux" ? ",0600" : ""),
+          tun,
+          process.platform,
+          link,
+          probe,
+          tun && this.monitorEnabled(),
+        );
+        await fs.writeFile(
+          file,
+          JSON.stringify({ ...config, routing: runtimeRouting(config) }),
+          { mode: 0o600 },
+        );
+        await run(binary, ["run", "-test", "-c", file], signal, dir);
+        return config;
+      };
+      const config = await validate().catch(async (error) => {
+        signal.throwIfAborted();
+        if (!tun || probe.ids.length < 2) throw error;
+        probe.ids = [options.selectedId];
+        return validate();
+      });
       return { dir, address, file, config, link, probe };
     } catch (e) {
       await fs.rm(dir, { recursive: true, force: true });
@@ -284,8 +293,6 @@ export class XrayAdapter implements CoreAdapter {
     tun: boolean,
     signal: AbortSignal,
   ): Promise<CoreSession> {
-    if (!tun && options.profiles.length !== 1)
-      incompatible("HTTPS-проверка Xray выполняется для одного сервера за раз");
     const { dir, address, file, config, link, probe } = await this.prepare(
       binary,
       options,
@@ -375,10 +382,39 @@ export class XrayAdapter implements CoreAdapter {
           continue;
         }
         if (exited) continue;
+        const ids = options.profiles
+          .filter((p) =>
+            config.routing.rules.some((r) => r.ruleTag === "quality-" + p.id),
+          )
+          .map((p) => p.id);
+        if (
+          !tun &&
+          options.profiles.length > 1 &&
+          ids.length !== options.profiles.length
+        ) {
+          incompatible("Для части профилей требуется отдельный запуск");
+        }
         return {
           done,
           stop,
           engine: "xray",
+          quality: {
+            ids,
+            run(id, q, speed, signal) {
+              if (!ids.includes(id)) throw Error("Выход отсутствует в сессии");
+              return probeQuality(
+                {
+                  port: probe.qualityPort,
+                  user: qualityUser(id),
+                  secret: probe.secret,
+                },
+                id,
+                q,
+                speed,
+                signal,
+              );
+            },
+          },
           monitor: {
             kind: "xray",
             read: (signal) => control.sample(signal, names),

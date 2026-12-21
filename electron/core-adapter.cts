@@ -18,6 +18,7 @@ export interface CoreCapabilities {
 }
 
 export interface CoreSession {
+  quality?: import("./quality-probe.cjs").QualityProbe;
   monitor?: import("./monitor-sources.cjs").MonitorSource;
   done: Promise<void>;
   engine?: CoreKind;

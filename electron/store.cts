@@ -1,3 +1,5 @@
+import { qualityDefaults } from "../src/shared/api/quality";
+import { readQuality } from "./smart-server-selector.cjs";
 import { legacyProfile, readProfile } from "./profile-routing.cjs";
 import {
   SecureStorageService,
@@ -11,6 +13,8 @@ import type { ConnectionConfig } from "./core.cjs";
 import type { StoredProfile } from "./types";
 export type StoreData = Pick<
   Snapshot,
+  | "quality"
+  | "qualityHistory"
   | "routingProfiles"
   | "appliedRouting"
   | "ruleSetInterval"
@@ -30,6 +34,10 @@ export type StoreData = Pick<
   | "coreChoice"
   | "xrayPath"
   | "corePath"
+  | "showFolderTags"
+  | "startAtLogin"
+  | "vpnAtLogin"
+  | "showQualityDetails"
   | "closeToTray"
   | "theme"
 > & {
@@ -41,6 +49,8 @@ export type StoreData = Pick<
 import fs from "node:fs/promises";
 import path from "node:path";
 const defaults: StoreData = {
+  quality: qualityDefaults,
+  qualityHistory: {},
   routingProfiles: [],
   appliedRouting: null,
   ruleSets: [],
@@ -61,6 +71,10 @@ const defaults: StoreData = {
   corePath: "",
   xrayPath: "",
   coreChoice: "auto",
+  showFolderTags: true,
+  startAtLogin: false,
+  vpnAtLogin: false,
+  showQualityDetails: false,
   closeToTray: true,
   theme: "light",
 };
@@ -176,6 +190,11 @@ export class SettingsService {
       d.appliedRouting || d.routingEditor === "advanced"
         ? "advanced"
         : "simple";
+    d.quality = readQuality(
+      d.quality ?? qualityDefaults,
+      new Set(d.profiles.map((p) => p.id)),
+      d.quality?.groups.map((g) => g.name),
+    );
     return d;
   }
   private encode(data: StoreData) {
@@ -183,6 +202,8 @@ export class SettingsService {
       url,
       subscriptions,
       profiles,
+      quality,
+      qualityHistory,
       originals,
       ruleSets,
       lastWorking,
@@ -195,6 +216,8 @@ export class SettingsService {
         url,
         subscriptions,
         profiles,
+        quality,
+        qualityHistory,
         originals,
         ruleSets,
         lastWorking,
@@ -256,6 +279,18 @@ export class SettingsService {
         Object.entries(next.originals).filter(([id]) => used.has(id)),
       );
     }
+    const catalog = new Set(next.profiles.map((p) => p.id));
+    if (next.quality) {
+      next.quality.favorites = next.quality.favorites.filter((id) =>
+        catalog.has(id),
+      );
+      next.quality.groups.forEach(
+        (group) => (group.ids = group.ids.filter((id) => catalog.has(id))),
+      );
+    }
+    if (next.qualityHistory)
+      for (const id of Object.keys(next.qualityHistory))
+        if (!catalog.has(id)) delete next.qualityHistory[id];
     const previous = next.lastWorking;
     if (
       previous &&

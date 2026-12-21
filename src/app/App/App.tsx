@@ -1,3 +1,4 @@
+import { UpdateNotice } from "@/features/AppUpdate/AppUpdate";
 import { useState, useEffect } from "react";
 import { useDispatch } from "react-redux";
 import { clientApi, useSession, session } from "@/entities/client";
@@ -24,6 +25,9 @@ export function App() {
     ];
     return () => cleanups.forEach((clean) => clean());
   }, [dispatch]);
+  useEffect(() => {
+    if (!data?.probing) dispatch(session.actions.clearPings(undefined));
+  }, [data?.probing, dispatch]);
   if (!data)
     return (
       <div className={s.shell}>
@@ -61,6 +65,7 @@ export function App() {
         {tab === "logs" && <LogPage />}
       </main>
       <aside className={s.notifications} aria-label="Уведомления">
+        <UpdateNotice key={data.appUpdate.version} appUpdate={data.appUpdate} canInstallAppUpdate={data.canInstallAppUpdate} />
         {data.loadingError && (
           <Toast
             key={`load-${data.loadingError}`}

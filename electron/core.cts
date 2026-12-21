@@ -9,7 +9,7 @@ import type { CoreAdapter, CoreSession } from "./core-adapter.cjs";
 import { OperationQueue } from "./core-adapter.cjs";
 import { NetworkError, errorMessage } from "./errors";
 import type { ConfigOptions, StoredProfile } from "./types";
-import { measureLatency } from "./latency-service.cjs";
+import { LatencyService, type ProbePlan } from "./latency-service.cjs";
 import { scrub } from "./diagnostics-service.cjs";
 
 export interface ConnectionConfig {
@@ -661,23 +661,35 @@ export class CoreManager {
     return this.stopping;
   }
 
+  get probeIds() {
+    return this.phase === "connected" ? this.session?.quality?.ids : undefined;
+  }
   ping(
     binary: string,
     profiles: StoredProfile[],
     onResult: (result: Ping) => void,
     probeBinary?: (group: StoredProfile[]) => string,
+    plan?: ProbePlan,
   ) {
-    if (this.active || this.probe)
+    const live = plan && this.phase === "connected" ? this.session : undefined;
+    if ((this.active && !live) || this.probe)
       return Promise.reject(
         new NetworkError("busy", "Сначала отключите VPN и завершите проверки"),
       );
     const control = new AbortController();
     const pending = this.queue.run(async () => {
       try {
-        return await measureLatency(
+        return await LatencyService.measure(
           profiles,
-          control.signal,
+          live && this.sessionExit
+            ? AbortSignal.any([control.signal, this.sessionExit.signal])
+            : control.signal,
           async (group) => {
+            if (live) {
+              if (this.session !== live || this.phase !== "connected")
+                throw Error("Сессия завершена");
+              return live;
+            }
             const options = { profiles: group, selectedId: group[0].id };
             this.session = await this.adapter.launch(
               probeBinary?.(group) ?? binary,
@@ -687,8 +699,10 @@ export class CoreManager {
             );
             return this.session;
           },
-          () => this.release(),
+          () => (live ? Promise.resolve() : this.release()),
           onResult,
+          plan,
+          live ? undefined : probeBinary,
         );
       } finally {
         this.probe = undefined;

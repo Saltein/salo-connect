@@ -1,6 +1,6 @@
 {
   "name": "salo.connect",
-  "version": "1.1.0",
+  "version": "1.1.5",
   "private": true,
   "description": "Independent desktop client for VPN subscriptions",
   "main": ".compiled/electron/main.cjs",
@@ -9,10 +9,11 @@
     "start": "npm run build && electron .",
     "build": "tsc && npm run build:desktop && vite build",
     "test": "npm run build:desktop && node --test .compiled/tests/*.test.cjs",
+    "test:quality-core": "npm run build:desktop && node --test .compiled/tests/quality-core.integration.cjs",
     "test:routing-core": "npm run build:desktop && node --test .compiled/tests/routing-core.integration.cjs",
-    "dist": "npm run build && electron-builder",
+    "dist": "npm run build && electron-builder --publish never",
     "dist:win": "npm run build && node .compiled/scripts/dist-win.cjs",
-    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb --publish never",
     "build:desktop": "tsc -p tsconfig.desktop.json",
     "typecheck": "tsc && tsc -p tsconfig.desktop.json --noEmit",
     "test:xray-core": "npm run build:desktop && node --test .compiled/tests/xray.integration.cjs",
@@ -21,6 +22,7 @@
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.16.0",
+    "electron-updater": "6.8.11",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-redux": "^9.3.1",
@@ -47,6 +49,7 @@
     "files": [
       ".compiled/electron/**/*",
       ".compiled/src/shared/api/routing.js",
+      ".compiled/src/shared/api/quality.js",
       "electron/*.png",
       "dist/**/*",
       "package.json"
@@ -57,7 +60,8 @@
     "win": {
       "target": "nsis",
       "icon": "electron/desktop-icon.png",
-      "requestedExecutionLevel": "requireAdministrator"
+      "requestedExecutionLevel": "requireAdministrator",
+      "artifactName": "salo.connect.Setup.${version}.${ext}"
     },
     "linux": {
       "target": [
@@ -66,6 +70,16 @@
       ],
       "category": "Network",
       "icon": "electron/desktop-icon.png"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Saltein",
+      "repo": "salo-connect",
+      "tagNamePrefix": ""
+    },
+    "deb": {
+      "maintainer": "Saltein <87192441+Saltein@users.noreply.github.com>"
     }
-  }
+  },
+  "homepage": "https://github.com/Saltein/salo-connect"
 }

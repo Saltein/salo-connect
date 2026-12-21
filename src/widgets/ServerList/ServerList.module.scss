@@ -109,3 +109,59 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.bubbles,
+.folderEditor,
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bubbles {
+  margin-bottom: 8px;
+}
+.bubble,
+.tags span {
+  border-radius: 999px;
+  padding: 4px 11px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.bubble {
+  border: 1px solid var(--input-line);
+  background: var(--field);
+  color: var(--text);
+  cursor: pointer;
+}
+.bubble[style],
+.tags span,
+.swatch {
+  color: #27313a;
+}
+.bubble[aria-pressed="true"] {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+  font-weight: 650;
+}
+.folderEditor {
+  border: 1px solid var(--input-line);
+  border-radius: 9px;
+  padding: 8px;
+  margin: 6px 0;
+}
+.folderEditor label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.swatch {
+  border: 0;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+}
+.tags span {
+  font-size: 0.76rem;
+  margin-bottom: 4px;
+}

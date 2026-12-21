@@ -1,5 +1,6 @@
 import type { Profile, Preferences } from "../src/shared/api/contracts";
 export interface StoredProfile extends Profile {
+  groupNodes?: (Record<string, unknown> & { tag: string })[];
   nativeXray?: string;
   sourceDocument?: string;
   sourceFormat?: "sing";

@@ -14,7 +14,7 @@ export function routingPreview(options: ConfigOptions, corePath: string) {
     secret: "[скрыто]",
   });
   function summary(node: { tag: string }) {
-    if (node.tag.startsWith("node-"))
+    if (node.tag.startsWith("node-") || node.tag.startsWith("member-"))
       return {
         tag: node.tag,
         type:

@@ -1,6 +1,6 @@
 import { Button } from "@/shared/ui/Button";
 import { useState, useEffect } from "react";
-import { useBusy, useCommands, useSession } from "@/entities/client";
+import { useBusy, useCommands } from "@/entities/client";
 import { Snapshot } from "@/shared/api/contracts";
 import { Icon } from "@/shared/ui/Icon";
 import { QuickProfilePicker } from "@/features/RoutingProfiles/QuickProfilePicker";
@@ -14,7 +14,7 @@ export function ConnectionPanel({
   setTab: (tab: string) => void;
 }) {
   const busy = useBusy();
-  const pings = useSession((state) => state.pings);
+  const lastMs = data.qualityHistory?.[data.selectedId]?.at(-1)?.ms;
   const { act } = useCommands();
   const [now, setNow] = useState(Date.now);
   const phase = data.state.phase,
@@ -113,12 +113,12 @@ export function ConnectionPanel({
         )}
       </div>
       <QuickProfilePicker key={data.appliedRouting?.id ?? ""} data={data} />
-      {(connected || (selected && pings[selected.id]?.ms != null)) && (
+      {(connected || (selected && lastMs != null)) && (
         <dl className={s.metrics}>
-          {selected && pings[selected.id]?.ms != null && (
+          {selected && lastMs != null && (
             <div>
               <dt>Задержка</dt>
-              <dd>{pings[selected.id].ms} мс</dd>
+              <dd>{lastMs} мс</dd>
             </div>
           )}
           {connected && data.state.engine && (

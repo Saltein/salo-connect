@@ -1,0 +1,61 @@
+.settings,
+.history {
+  margin: 6px 0;
+  summary {
+    cursor: pointer;
+  }
+  fieldset {
+    border: 0;
+    padding: 6px 0;
+    margin: 0;
+    min-width: 0;
+  }
+  label,
+  dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 5px 0;
+  }
+  textarea,
+  input,
+  select {
+    max-width: 100%;
+  }
+  input[type="number"] {
+    width: 6em;
+  }
+  input[type="checkbox"] {
+    width: auto;
+  }
+}
+.members {
+  max-height: 12em;
+  overflow-y: auto;
+}
+.settings[open] {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.history {
+  font-size: 0.85rem;
+  color: var(--muted);
+  dt {
+    overflow-wrap: anywhere;
+  }
+  dd {
+    margin: 0;
+  }
+  figure {
+    margin: 8px 0;
+  }
+  svg {
+    width: 100%;
+    max-width: 260px;
+    height: 40px;
+    color: var(--text);
+    border-bottom: 1px solid var(--input-line);
+  }
+}
