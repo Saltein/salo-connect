@@ -421,6 +421,7 @@ export class XrayAdapter implements CoreAdapter {
             kind: "xray",
             read: (signal) => control.sample(signal, names),
           },
+          setZapretMode: (mode, cancel) => control.setZapretMode(mode, cancel),
           xrayStatus: () => control.status(),
           xrayBalance: (p, t) => control.balance(p, t),
           applyPolicy: (opts, cancel) =>

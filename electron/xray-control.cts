@@ -1,3 +1,5 @@
+import { xrayZapretRules } from "./zapret-routing.cjs";
+import type { ZapretMode } from "../src/shared/api/contracts";
 import {
   counter,
   emptyTraffic,
@@ -35,6 +37,7 @@ function records(output: string, field: string): Record<string, unknown>[] {
   return values;
 }
 export class XrayControl {
+  private zapretMode: ZapretMode = "off";
   constructor(
     private current: XrayConfig,
     private call: Call,
@@ -164,7 +167,12 @@ export class XrayControl {
   }
   // The core builds the complete ordered rule table before atomically swapping
   // it. Add dependencies first and retire old handlers only after that swap.
-  async apply(next: XrayConfig, signal: AbortSignal) {
+  async setZapretMode(mode: ZapretMode, signal: AbortSignal) {
+    if (!(await this.apply(this.current, signal, mode))) throw Error("Xray не применил маршруты Zapret");
+    this.zapretMode = mode;
+  }
+  async apply(next: XrayConfig, signal: AbortSignal, mode = this.zapretMode) {
+    next = { ...next, routing: { ...next.routing, rules: xrayZapretRules(next.routing.rules, mode) } };
     const previous = this.current;
     const fixed = ({ routing, outbounds: _o, ...base }: XrayConfig) => ({
       ...base,

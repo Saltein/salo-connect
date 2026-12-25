@@ -1,0 +1,29 @@
+.filters {
+  margin-block: 12px;
+  summary {
+    cursor: pointer;
+    color: var(--teal-ink);
+  }
+  fieldset {
+    display: grid;
+    gap: 10px;
+    border: 0;
+    padding: 14px 0 0;
+    min-width: 0;
+  }
+  label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  input,
+  select {
+    width: min(100%, 260px);
+  }
+}
+.results {
+  padding-inline-start: 1.3em;
+  font-size: var(--text-small);
+}

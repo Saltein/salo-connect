@@ -98,6 +98,8 @@ test("official authenticated-by-filesystem API confirms balancer overrides and a
     assert.equal(monitor.total.upload, null);
     assert(monitor.outbounds instanceof Map);
     assert.equal(session.monitor!.close, undefined);
+    await session.setZapretMode!("discord", signal);
+    assert((await session.xrayStatus!()).rules.includes("zapret-discord-process"));
     const routing = legacyProfile({}, false);
     routing.rules[0].action = { type: "group", ids: [first.id, second.id] };
     const undo = await session.applyPolicy!(
@@ -107,6 +109,7 @@ test("official authenticated-by-filesystem API confirms balancer overrides and a
     assert(undo);
     const after = await session.xrayStatus!();
     assert(after.outbounds.includes("node-" + second.id));
+    assert(after.rules.includes("zapret-domains"));
     const pool = after.pools[0];
     assert.deepEqual(
       pool.members.sort(),
@@ -121,6 +124,8 @@ test("official authenticated-by-filesystem API confirms balancer overrides and a
     await session.xrayBalance!(pool.tag, null);
     assert.equal((await session.xrayStatus!()).pools[0].override, null);
     await undo();
+    await session.setZapretMode!("off", signal);
+    assert.deepEqual((await session.xrayStatus!()).rules, initial.rules);
     assert.deepEqual(
       (await session.xrayStatus!()).outbounds.sort(),
       initial.outbounds.sort(),

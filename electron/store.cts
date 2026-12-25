@@ -1,3 +1,5 @@
+import { defaultZapretFilters, readZapretFilters } from "../src/shared/api/zapret";
+import { readZapretMode } from "./zapret-routing.cjs";
 import { qualityDefaults } from "../src/shared/api/quality";
 import { readQuality } from "./smart-server-selector.cjs";
 import { legacyProfile, readProfile } from "./profile-routing.cjs";
@@ -31,6 +33,8 @@ export type StoreData = Pick<
   | "autoRefresh"
   | "interval"
   | "lastUpdate"
+  | "zapretMode"
+  | "zapretFilters"
   | "coreChoice"
   | "xrayPath"
   | "corePath"
@@ -49,6 +53,8 @@ export type StoreData = Pick<
 import fs from "node:fs/promises";
 import path from "node:path";
 const defaults: StoreData = {
+  zapretMode: "off",
+  zapretFilters: defaultZapretFilters,
   quality: qualityDefaults,
   qualityHistory: {},
   routingProfiles: [],
@@ -122,6 +128,8 @@ export class SettingsService {
       ...privateData,
       qualityHistory: {},
     };
+    d.zapretFilters = readZapretFilters(d.zapretFilters);
+    d.zapretMode = readZapretMode(d.zapretMode);
     if (!("coreChoice" in envelope.settings) && d.corePath)
       d.coreChoice = "sing-box";
     if (

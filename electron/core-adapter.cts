@@ -21,6 +21,7 @@ export interface CoreSession {
   quality?: import("./quality-probe.cjs").QualityProbe;
   monitor?: import("./monitor-sources.cjs").MonitorSource;
   done: Promise<void>;
+  setZapretMode?(mode: import("../src/shared/api/contracts").ZapretMode, signal: AbortSignal): Promise<void>;
   engine?: CoreKind;
   applyPolicy?(
     options: ConfigOptions,

@@ -1,3 +1,4 @@
+import { clashMode } from "./zapret-routing.cjs";
 import { probeQuality } from "./quality-probe.cjs";
 import { clashMonitor, serverLabel } from "./monitor-sources.cjs";
 import type { ConfigOptions } from "./types";
@@ -153,6 +154,7 @@ export class SingBoxAdapter implements CoreAdapter {
         secret,
         tun,
         corePath: bin,
+        zapretAvailable: tun && process.platform === "win32" && process.arch === "x64",
         linuxReconnect: tun ? this.reconnect?.nextTun() : undefined,
       });
       for (const resource of config.route.rule_set ?? []) {
@@ -343,6 +345,13 @@ export class SingBoxAdapter implements CoreAdapter {
         quality,
         monitor: clashMonitor(controller, secret, servers),
         effectiveOptions,
+        async setZapretMode(mode, signal) {
+          const value = clashMode(mode);
+          await api(controller, secret, "/configs", 3000, signal, { method: "PATCH", body: { mode: value } });
+          const response = await api(controller, secret, "/configs", 3000, signal);
+          if (!response || typeof response !== "object" || !("mode" in response) || response.mode !== value)
+            throw Error("sing-box не подтвердил режим Zapret");
+        },
         measure: (id: string, cancel: AbortSignal) =>
           delay(controller, secret, id, cancel),
         done,

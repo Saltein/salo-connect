@@ -85,6 +85,8 @@ test("settings v2 retains the explicitly configured sing-box and privately archi
   const store=new Store(dir,safe);
   await fs.writeFile(store.file,JSON.stringify({schemaVersion:2,settings:{corePath:"/trusted/sing-box",mode:"exclude",destinations:["example.org"]},private:{}}));
   await store.load();
+  assert.equal(store.data.zapretMode,"off");
+  assert.equal(store.data.zapretFilters?.ipset,"none");
   assert.equal(store.data.coreChoice,"sing-box");
   assert.deepEqual(store.data.destinations,["example.org"]);
   const {parseSubscription}=require("../electron/subscription.cjs") as typeof import("../electron/subscription.cjs");

@@ -1,4 +1,5 @@
 import type {
+  ZapretMode,
   Ping,
   ServerSwitch,
   Snapshot,
@@ -52,6 +53,19 @@ export class CoreManager {
     private onState: (state: State) => void,
     private history?: ConfigHistory,
   ) {}
+
+  private zapretMode: ZapretMode = "off";
+
+  // Called inside the same operation queue as session launch and policy changes.
+  async setZapretMode(mode: ZapretMode) {
+    // A disconnected or future session must never inherit stale direct routes.
+    if (mode === "off") this.zapretMode = mode;
+    if (this.session && this.sessionExit && !this.sessionExit.signal.aborted) {
+      if (!this.session.setZapretMode) throw Error("Ядро не поддерживает маршруты Zapret");
+      await this.session.setZapretMode(mode, this.sessionExit.signal);
+    }
+    this.zapretMode = mode;
+  }
 
   get monitorSource() {
     if (
@@ -146,6 +160,7 @@ export class CoreManager {
     }
     const live = AbortSignal.any([signal, lifetime.signal]);
     try {
+      if (this.zapretMode !== "off") await this.setZapretMode(this.zapretMode);
       await verify?.(handle, config.options.selectedId, live);
       await this.remember(config, live);
     } catch (error) {

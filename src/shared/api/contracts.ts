@@ -102,7 +102,28 @@ export interface AppUpdate {
   phase: "idle" | "checking" | "current" | "available" | "installing" | "error";
   message: string;
 }
+export type ZapretMode = "off" | "discord" | "youtube" | "both";
+export interface ZapretCheck {
+  checkedAt: number;
+  mode: ZapretMode;
+  version: string;
+  results: { name: string; ok: boolean; ms: number; detail: string }[];
+}
+export interface ZapretStatus {
+  testing: boolean;
+  lastCheck: ZapretCheck | null;
+  supported: boolean;
+  installed: string | null;
+  running: string | null;
+  mode: ZapretMode;
+  checking: boolean;
+  updateError: string;
+  error: string;
+}
 export interface Snapshot extends Preferences {
+  zapretFilters?: import("./zapret").ZapretFilters;
+  zapretMode?: ZapretMode;
+  zapret?: ZapretStatus;
   appUpdate: AppUpdate;
   canInstallAppUpdate: boolean;
   quality?: import("./quality").QualitySettings;
@@ -161,6 +182,10 @@ export interface ImportResult {
 }
 type Listener<T> = (listener: (value: T) => void) => () => void;
 export interface DesktopApi {
+  setZapret(mode: ZapretMode): Promise<void>;
+  setZapretFilters(filters: import("./zapret").ZapretFilters): Promise<void>;
+  testZapret(): Promise<void>;
+  checkZapret(): Promise<void>;
   monitorSummary(days: number): Promise<MonitorSummary>;
   monitorRows(query: MonitorQuery): Promise<MonitorPage>;
   monitorSettings(settings: MonitorSettings): Promise<void>;

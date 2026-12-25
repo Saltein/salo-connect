@@ -1,3 +1,4 @@
+import { ZapretSettings } from "@/features/ZapretSettings";
 import { qualityDefaults, type QualitySettings } from "@/shared/api/quality";
 import { UpdateSettings } from "@/features/AppUpdate/AppUpdate";
 import { useCommands, useBusy } from "@/entities/client";
@@ -89,6 +90,7 @@ export function SettingsPage({ data }: { data: Snapshot }) {
           </div>
         </Panel>
       ))}
+      <ZapretSettings data={data} />
       <EngineSettings data={data} />
       <RefreshSettings data={data} />
       <TraySettings data={data} />

@@ -446,3 +446,24 @@ test("switch requests during an active check coalesce to the latest target", asy
   assert.deepEqual(writes, ["two", "four"]);
   await manager.stop();
 });
+
+test("Zapret mode follows VPN reconnects and can be changed without replacing the session", async () => {
+  const modes: string[] = [];
+  let launches = 0;
+  const { manager, queue } = setup(async () => {
+    launches++;
+    return { ...session(), setZapretMode: async mode => { modes.push(mode); } };
+  });
+  const set = (mode: "both" | "youtube" | "off") => queue.run(() => manager.setZapretMode(mode));
+  await set("both");
+  await manager.start(config);
+  await set("youtube");
+  assert.equal(launches, 1);
+  await manager.stop();
+  await manager.start(config);
+  await set("off");
+  await manager.stop();
+  await manager.start(config);
+  await manager.stop();
+  assert.deepEqual(modes, ["both", "youtube", "youtube", "off"]);
+});

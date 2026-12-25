@@ -1,3 +1,4 @@
+import { singZapretRules } from "./zapret-routing.cjs";
 import {
   compilePolicy,
   legacyProfile,
@@ -27,10 +28,12 @@ function compileSingBoxConfig({
   corePath,
   platform = process.platform,
   linuxReconnect,
+  zapretAvailable = false,
 }: ConfigOptions & {
   controller: string;
   secret: string;
   tun?: boolean;
+  zapretAvailable?: boolean;
   corePath?: string;
   platform?: string;
   linuxReconnect?: { interfaceName: string; mark: number };
@@ -87,6 +90,7 @@ function compileSingBoxConfig({
         outbound: "direct",
       });
     rules.push({ action: "sniff" }, { protocol: "dns", action: "hijack-dns" });
+    if (zapretAvailable) rules.push(...singZapretRules());
     rules.push(...compiled.rules);
   }
   const final = compiled?.final ?? target;
@@ -102,7 +106,7 @@ function compileSingBoxConfig({
     dns: {
       reverse_mapping:
         (tun &&
-          (!!routing ||
+          (zapretAvailable || !!routing ||
             (mode !== "all" &&
               destinations.some((value) => !value.includes("/"))))) ||
         undefined,

@@ -18,6 +18,10 @@ const subscribe =
 contextBridge.exposeInMainWorld(
   "vpn",
   Object.freeze({
+    setZapret: invoke("setZapret"),
+    setZapretFilters: invoke("setZapretFilters"),
+    testZapret: invoke("testZapret"),
+    checkZapret: invoke("checkZapret"),
     exportRouting: invoke("exportRouting"),
     saveRouting: invoke("saveRouting"),
     deleteRouting: invoke("deleteRouting"),

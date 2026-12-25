@@ -118,7 +118,7 @@ async function api(
   endpoint: string,
   timeout = 2000,
   signal?: AbortSignal,
-  request?: { method: "PUT" | "DELETE"; body?: object },
+  request?: { method: "PUT" | "DELETE" | "PATCH"; body?: object },
 ) {
   const r = await fetch(`http://${controller}${endpoint}`, {
     method: request?.method,

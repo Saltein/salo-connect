@@ -1,3 +1,6 @@
+import { readZapretFilters } from "../src/shared/api/zapret";
+import { readZapretMode } from "./zapret-routing.cjs";
+import { ZapretService } from "./zapret-service.cjs";
 import { AppInstaller } from "./platform/app-installer.cjs";
 import { AppUpdateService } from "./app-update.cjs";
 import { loginFlag, registerLoginStart } from "./platform/login-start.cjs";
@@ -62,6 +65,7 @@ import {
   SettingsConfigHistory,
 } from "./connection-service.cjs";
 import { scrub } from "./diagnostics-service.cjs";
+let zapret: ZapretService | undefined;
 let monitor: NetworkMonitor | undefined;
 const queue = new OperationQueue();
 let sets: RuleSetManager;
@@ -124,6 +128,7 @@ function publicState(): Snapshot {
     profiles: profiles.map(publicProfile),
     ruleSets: ruleSets.map(({ remote: _source, ...item }) => item),
     platform: process.platform,
+    zapret: zapret?.state,
     appUpdate: appUpdates.state,
     canInstallAppUpdate: !!appInstaller,
     secure: store.secure,
@@ -536,6 +541,28 @@ if (!app.requestSingleInstanceLock()) {
       } catch {
         // An unavailable statistics database must not prevent starting the VPN.
       }
+      const helper = new ZapretService(
+        mode => core.setZapretMode(mode), mutate, publish,
+      );
+      zapret = helper;
+      register("testZapret", () => helper.test());
+      register("setZapretFilters", input => {
+        const filters = readZapretFilters(input);
+        return mutate(() => helper.configure(
+          store.data.zapretMode ?? "off",
+          () => store.save({ ...store.data, zapretFilters: filters }),
+          filters,
+        ));
+      });
+      register("checkZapret", () => helper.check());
+      register("setZapret", input => {
+        const mode = readZapretMode(input);
+        return mutate(() => helper.configure(
+          mode,
+          () => store.save({ ...store.data, zapretMode: mode }),
+          store.data.zapretFilters,
+        ));
+      });
       function networkMonitor() {
         if (!monitor) throw Error("Локальная база Network Monitor недоступна");
         return monitor;
@@ -1275,6 +1302,15 @@ if (!app.requestSingleInstanceLock()) {
         if (!shuttingDown) void appUpdates.check();
       }, 60 * 60 * 1000);
       schedule();
+      if (!loadingError && helper.state.supported) {
+        const check = helper.check();
+        const desired = store.data.zapretMode;
+        if (desired && desired !== "off") {
+          await check;
+          if (!shuttingDown && store.data.zapretMode === desired)
+            await mutate(() => helper.configure(desired, async () => {}, store.data.zapretFilters)).catch(() => {});
+        }
+      }
       if (
         process.argv.includes(loginFlag) &&
         !loadingError &&
@@ -1309,8 +1345,10 @@ app.on("before-quit", (e) => {
   clearInterval(timer);
   setControl.abort();
   refreshControl?.abort();
+  zapret?.cancelUpdate();
   core
     .stop()
+    .then(() => zapret?.shutdown())
     .then(() => {
       if (installOnShutdown) {
         installOnShutdown = false;

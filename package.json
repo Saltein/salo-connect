@@ -1,6 +1,6 @@
 {
   "name": "salo.connect",
-  "version": "1.1.11",
+  "version": "1.1.13",
   "private": true,
   "description": "Independent desktop client for VPN subscriptions",
   "main": ".compiled/electron/main.cjs",
@@ -50,6 +50,7 @@
       ".compiled/electron/**/*",
       ".compiled/src/shared/api/routing.js",
       ".compiled/src/shared/api/quality.js",
+      ".compiled/src/shared/api/zapret.js",
       "electron/*.png",
       "dist/**/*",
       "package.json"

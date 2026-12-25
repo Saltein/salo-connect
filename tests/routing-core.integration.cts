@@ -6,7 +6,7 @@ import { createSocket } from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
-import { freePort } from "../electron/net.cjs";
+import { api, freePort } from "../electron/net.cjs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -105,6 +105,7 @@ test("installed sing-box accepts all templates, matchers and outbound types", as
       const file = path.join(dir, "config.json");
       const config = ConfigCompiler.compile({
         platform,
+        zapretAvailable: platform === "win32",
         selectedId: a.id,
         profiles: [a, b],
         ruleSetFiles: { [id]: dataset },
@@ -231,6 +232,7 @@ test("real core routes ordered matches, rejects unmatched traffic and intercepts
   const config = ConfigCompiler.compile({
     profiles: [a, b],
     selectedId: a.id,
+    zapretAvailable: true,
     routing,
     controller,
     secret: "test",
@@ -246,6 +248,7 @@ test("real core routes ordered matches, rejects unmatched traffic and intercepts
       dns: {
         ...config.dns,
         servers: [
+          { type: "hosts", tag: "local-sites", predefined: { "www.youtube.com": "127.0.0.1", "discord.com": "127.0.0.1" } },
           {
             type: "udp",
             tag: "remote",
@@ -254,7 +257,7 @@ test("real core routes ordered matches, rejects unmatched traffic and intercepts
           },
         ],
       },
-      route: { ...config.route, default_domain_resolver: "remote" },
+      route: { ...config.route, default_domain_resolver: "local-sites" },
       inbounds: [
         {
           type: "mixed",
@@ -306,9 +309,9 @@ test("real core routes ordered matches, rejects unmatched traffic and intercepts
     await sleep(50);
   }
   assert(ready, error || "core did not start");
-  const request = (port: number) =>
+  const request = (port: number, host = "127.0.0.1") =>
     new Promise<string>((resolve, reject) => {
-      const target = "127.0.0.1:" + port;
+      const target = host + ":" + port;
       const req = http.get(
         {
           hostname: "127.0.0.1",
@@ -339,6 +342,13 @@ test("real core routes ordered matches, rejects unmatched traffic and intercepts
     request(denied),
     /HTTP [45]\d{2}|socket hang up|ECONNRESET|aborted/i,
   );
+  for (const [mode, youtubeDirect, discordDirect] of [
+    ["zapret-youtube", true, false], ["zapret-discord", false, true], ["zapret-both", true, true], ["Rule", false, false],
+  ] as const) {
+    await api(controller, "test", "/configs", 2000, undefined, { method: "PATCH", body: { mode } });
+    assert.equal(await request(b.port, "www.youtube.com"), youtubeDirect ? "unexpected-direct" : "second");
+    assert.equal(await request(b.port, "discord.com"), discordDirect ? "unexpected-direct" : "second");
+  }
   const client = createSocket("udp4");
   t.after(() => client.close());
   const reply = once(client, "message", { signal: AbortSignal.timeout(3000) });
