@@ -545,6 +545,8 @@ if (!app.requestSingleInstanceLock()) {
         mode => core.setZapretMode(mode), mutate, publish,
       );
       zapret = helper;
+      register("testZapretStrategies", ids => mutate(() => helper.testStrategies(ids,store.data.zapretMode,store.data.zapretFilters)));
+      register("cancelZapretTests", async () => helper.cancelBatch());
       register("testZapret", () => helper.test());
       register("setZapretFilters", input => {
         const filters = readZapretFilters(input);

@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  strategies,
+  strategyLabel,
+  type Strategy,
   defaultZapretFilters,
   type ZapretFilters,
 } from "../src/shared/api/zapret";
@@ -160,6 +163,95 @@ export class ZapretService {
     await this.platform.install(asset.version, file.body);
     this.state.installed = asset.version;
   }
+  private batchControl?: AbortController;
+  cancelBatch() {
+    this.batchControl?.abort();
+  }
+  // The caller holds the session queue until the original helper is restored.
+  async testStrategies(
+    input: Strategy[],
+    desired: ZapretMode = "both",
+    savedFilters = defaultZapretFilters,
+  ) {
+    this.requireSupported();
+    if (
+      !Array.isArray(input) ||
+      !input.length ||
+      input.length > strategies.length ||
+      !input.every((id) => strategies.includes(id)) ||
+      new Set(input).size !== input.length
+    )
+      throw Error("Выберите стратегии из списка");
+    const previous = this.session;
+    if (this.diagnostic || this.batchControl)
+      throw Error("Завершите текущую проверку");
+    const version = previous?.version ?? (await this.platform.list())[0];
+    if (!version) throw Error("Сначала загрузите релиз Zapret");
+    const mode = previous?.mode ?? (desired === "off" ? "both" : desired);
+    const filters = previous?.filters ?? savedFilters;
+    const control = new AbortController();
+    this.batchControl = control;
+    this.changing = true;
+    const batch: NonNullable<ZapretStatus["batch"]> = {
+      active: true,
+      current: "",
+      total: input.length,
+      rows: [],
+    };
+    this.state.batch = batch;
+    this.clearCheck();
+    try {
+      await this.stop();
+      for (const id of input) {
+        if (control.signal.aborted) break;
+        batch.current = strategyLabel(id);
+        this.publish();
+        try {
+          await this.activate(mode, [version], { ...filters, strategy: id });
+          if (!previous) await this.routes(mode);
+          control.signal.throwIfAborted();
+          const results = await this.platform.test(mode, control.signal);
+          if (!this.session?.runtime.alive)
+            throw Error("Процесс стратегии завершился");
+          if (!control.signal.aborted)
+            batch.rows.push({ strategy: batch.current, results, error: "" });
+        } catch (e) {
+          if (!control.signal.aborted)
+            batch.rows.push({
+              strategy: batch.current,
+              results: [],
+              error: scrub(errorMessage(e)),
+            });
+        } finally {
+          try {
+            if (!previous) await this.routes("off");
+          } finally {
+            await this.stop();
+          }
+        }
+      }
+    } finally {
+      try {
+        if (previous)
+          await this.activate(
+            previous.mode,
+            [previous.version],
+            previous.filters,
+          );
+        else await this.routes("off");
+      } catch {
+        this.state.error = "Не удалось восстановить исходную стратегию Zapret";
+        await this.routes("off");
+        throw Error(this.state.error);
+      } finally {
+        this.batchControl = undefined;
+        this.changing = false;
+        batch.active = false;
+        batch.current = "";
+        this.publish();
+      }
+    }
+  }
   async test() {
     this.requireSupported();
     const session = this.session;
@@ -309,6 +401,7 @@ export class ZapretService {
     }
   }
   cancelUpdate() {
+    this.cancelBatch();
     this.clearCheck();
     this.cancel.abort();
   }

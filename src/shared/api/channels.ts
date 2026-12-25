@@ -4,6 +4,8 @@ export interface Commands extends Pick<
   DesktopApi,
   | "setZapret"
   | "setZapretFilters"
+  | "testZapretStrategies"
+  | "cancelZapretTests"
   | "testZapret"
   | "checkZapret"
   | "exportRouting"

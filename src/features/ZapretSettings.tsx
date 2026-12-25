@@ -1,5 +1,11 @@
 import { ZapretFilterSettings } from "./ZapretFilterSettings";
-import { defaultZapretFilters } from "@/shared/api/zapret";
+import { useState } from "react";
+import {
+  strategies,
+  strategyLabel,
+  type Strategy,
+  defaultZapretFilters,
+} from "@/shared/api/zapret";
 import s from "./ZapretSettings.module.scss";
 import { useBusy, useCommands } from "@/entities/client";
 import type { Snapshot, ZapretMode } from "@/shared/api/contracts";
@@ -10,6 +16,7 @@ import controls from "@/shared/styles/controls.module.scss";
 export function ZapretSettings({ data }: { data: Snapshot }) {
   const { act } = useCommands();
   const busy = useBusy();
+  const [selected, setSelected] = useState<Strategy[]>([]);
   const status = data.zapret;
   if (!status) return null;
   const set = (mode: ZapretMode) =>
@@ -107,6 +114,96 @@ export function ZapretSettings({ data }: { data: Snapshot }) {
               {status.testing ? "Проверяем…" : "Проверить работу Zapret"}
             </Button>
           </div>
+          <details className={s.filters}>
+            <summary>Проверить несколько стратегий</summary>
+            <p>
+              Проверка по очереди запустит стратегии для выбранных сервисов,
+              затем вернёт исходный режим. При выключенном Zapret проверяются
+              оба сервиса.
+            </p>
+            <fieldset disabled={disabled || status.batch?.active}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selected.length === strategies.length}
+                  onChange={(e) =>
+                    setSelected(e.target.checked ? [...strategies] : [])
+                  }
+                />
+                Выбрать все ({strategies.length})
+              </label>
+              {strategies.map((id) => (
+                <label key={id}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(id)}
+                    onChange={(e) =>
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, id]
+                          : selected.filter((s) => s !== id),
+                      )
+                    }
+                  />
+                  {strategyLabel(id)}
+                </label>
+              ))}
+              <Button
+                disabled={!selected.length || !status.installed}
+                onClick={() =>
+                  act("zapret-batch", () =>
+                    window.vpn.testZapretStrategies(selected),
+                  )
+                }
+              >
+                Проверить выбранные ({selected.length})
+              </Button>
+            </fieldset>
+            {status.batch?.active && (
+              <>
+                <small>
+                  {status.batch.current} · завершено {status.batch.rows.length}{" "}
+                  из {status.batch.total}
+                </small>
+                <Button
+                  onClick={() =>
+                    act("zapret-cancel", () => window.vpn.cancelZapretTests())
+                  }
+                >
+                  Остановить проверку
+                </Button>
+              </>
+            )}
+            {status.batch?.rows.map((row) => (
+              <div key={row.strategy}>
+                <b>
+                  {row.strategy}
+                  {row.results.length
+                    ? " · доступно " +
+                      row.results.filter((r) => r.ok).length +
+                      " из " +
+                      row.results.length
+                    : ""}
+                </b>
+                <small>
+                  {row.error ||
+                    row.results
+                      .map(
+                        (r) =>
+                          r.name +
+                          " — " +
+                          (r.ok ? "доступен" : "ошибка") +
+                          " (" +
+                          r.detail +
+                          ", " +
+                          r.ms +
+                          " мс)",
+                      )
+                      .join(" · ")}
+                </small>
+              </div>
+            ))}
+          </details>
           <div aria-live="polite">
             {status.lastCheck && (
               <>

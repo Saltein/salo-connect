@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useCommands } from "@/entities/client";
 import {
+  strategies,
+  strategyLabel,
   defaultZapretFilters,
   readZapretFilters,
   type ZapretFilters,
@@ -55,8 +57,11 @@ export function ZapretFilterSettings({
             change("strategy", e.target.value as ZapretFilters["strategy"])
           }
         >
-          <option value="general">General</option>
-          <option value="alt2">General (ALT2)</option>
+          {strategies.map((id) => (
+            <option key={id} value={id}>
+              {strategyLabel(id)}
+            </option>
+          ))}
         </select>
       </label>
       <label>

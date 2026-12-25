@@ -1,5 +1,34 @@
+export const strategies = [
+  "general",
+  "alt",
+  "alt2",
+  "alt3",
+  "alt4",
+  "alt5",
+  "alt6",
+  "alt7",
+  "alt8",
+  "alt9",
+  "alt10",
+  "alt11",
+  "alt12",
+  "alt13",
+  "alt14",
+  "exp",
+  "fake tls auto",
+  "fake tls auto alt",
+  "fake tls auto alt2",
+  "fake tls auto alt3",
+  "fake tls auto alt4",
+  "simple fake",
+  "simple fake alt",
+  "simple fake alt2",
+] as const;
+export type Strategy = (typeof strategies)[number];
+export const strategyLabel = (id: Strategy) =>
+  id === "general" ? "General" : "General (" + id.toUpperCase() + ")";
 export interface ZapretFilters {
-  strategy: "general" | "alt2";
+  strategy: Strategy;
   game: "off" | "tcp" | "udp" | "both";
   tcpPorts: string;
   udpPorts: string;
@@ -47,7 +76,7 @@ export function readZapretFilters(value: unknown): ZapretFilters {
     return parts.join(",");
   }
   return {
-    strategy: choice("strategy", ["general", "alt2"]),
+    strategy: choice("strategy", strategies),
     game: choice("game", ["off", "tcp", "udp", "both"]),
     ipset: choice("ipset", ["none", "loaded", "any"]),
     youtubeWS: choice("youtubeWS", [

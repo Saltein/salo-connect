@@ -348,3 +348,55 @@ test("a stopped or superseded process cannot publish a successful diagnostic", a
     "youtube",
   );
 });
+
+test("batch checks selected strategies in order and restores initial process or off state", async () => {
+  const f = fixture();
+  await f.configure("discord", saved);
+  await f.service.testStrategies(["alt3", "exp"]);
+  assert.deepEqual(
+    f.starts.map((v) => v.strategy),
+    ["general", "alt3", "exp", "general"],
+  );
+  assert.equal(f.service.state.batch?.rows.length, 2);
+  assert.equal(f.service.state.mode, "discord");
+  await f.configure("off", saved);
+  await f.service.testStrategies(["alt"]);
+  assert.equal(f.service.state.mode, "off");
+  assert.equal(f.route(), "off");
+  await assert.rejects(f.service.testStrategies(["alt", "alt"]));
+});
+
+test("cancelling a strategy check restores the saved selection and skips untested rows", async () => {
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => entered = resolve);
+  const f = fixture({test: async (_mode, signal) => {
+    entered();
+    await new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(Error("cancelled")), {once:true}));
+    return [];
+  }});
+  await f.configure("youtube",saved);
+  const pending = f.service.testStrategies(["exp","alt3"]);
+  await started;
+  f.service.cancelBatch();
+  await pending;
+  assert.deepEqual(f.starts.map(v=>v.strategy),["general","exp","general"]);
+  assert.equal(f.service.state.batch?.active,false);
+  assert.equal(f.service.state.mode,"youtube");
+});
+
+test("release recipes retain their distinct actions and scope selected services", async () => {
+  const { releaseArgs } = await import("../electron/platform/zapret-windows.cjs");
+  const source = [
+    'start "zapret" /min "%BIN%winws2.exe" --wf-tcp-out=443 --wf-udp-out=443 %YoutubeWSOptions% ^',
+    '--lua-init=@"%LUA%blobs.lua" ^',
+    '--template=h --hostlist-exclude="%LISTS%list-exclude.txt" --new ^',
+    '%YoutubeWSProfile% --name="Domain TLS" --filter-tcp=443 --hostlist="%LISTS%list-general.txt" --import=h --lua-desync=send:repeats=1 --new ^',
+    '--name="Discord Voice" --filter-udp=50000-50100 --lua-desync=fake:blob=ACTIVE_DISCORD',
+  ].join('\r\n');
+  const args = releaseArgs(source, "youtube", {...defaultZapretFilters,strategy:"alt3"});
+  assert(args.includes("--lua-desync=send:repeats=1"));
+  assert(args.includes("--import=h"));
+  assert(args.includes("--hostlist-domains="+zapretDomains("youtube").join(",")));
+  assert(!args.includes("--name=Discord Voice"));
+  assert(!args.some(arg=>arg.includes("%")));
+});

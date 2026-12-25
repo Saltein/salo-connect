@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld(
   Object.freeze({
     setZapret: invoke("setZapret"),
     setZapretFilters: invoke("setZapretFilters"),
+    testZapretStrategies: invoke("testZapretStrategies"),
+    cancelZapretTests: invoke("cancelZapretTests"),
     testZapret: invoke("testZapret"),
     checkZapret: invoke("checkZapret"),
     exportRouting: invoke("exportRouting"),

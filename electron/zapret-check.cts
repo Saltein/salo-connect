@@ -95,9 +95,21 @@ export async function testZapretEndpoints(
           }
           if (!ok) detail += " · неожиданный ответ";
         }
-      } catch {
+      } catch (error) {
         cancel.throwIfAborted();
-        detail = timeout.aborted ? "Тайм-аут" : "Ошибка сети или TLS";
+        const code =
+          error instanceof Error && "code" in error ? String(error.code) : "";
+        const reasons: Record<string, string> = {
+          ENOTFOUND: "Ошибка DNS",
+          EAI_AGAIN: "DNS временно недоступен",
+          ECONNRESET: "Соединение сброшено",
+          ECONNREFUSED: "Соединение отклонено",
+          ENETUNREACH: "Сеть недоступна",
+          ETIMEDOUT: "Тайм-аут",
+        };
+        detail = timeout.aborted
+          ? "Тайм-аут"
+          : (reasons[code] ?? "Ошибка сети или TLS");
       }
       return { name, ok, detail, ms: Math.round(performance.now() - start) };
     }),

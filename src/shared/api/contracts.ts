@@ -109,7 +109,14 @@ export interface ZapretCheck {
   version: string;
   results: { name: string; ok: boolean; ms: number; detail: string }[];
 }
+export interface ZapretBatch {
+  active: boolean;
+  current: string;
+  total: number;
+  rows: {strategy: string; results: ZapretCheck["results"]; error: string}[];
+}
 export interface ZapretStatus {
+  batch?: ZapretBatch;
   testing: boolean;
   lastCheck: ZapretCheck | null;
   supported: boolean;
@@ -184,6 +191,8 @@ type Listener<T> = (listener: (value: T) => void) => () => void;
 export interface DesktopApi {
   setZapret(mode: ZapretMode): Promise<void>;
   setZapretFilters(filters: import("./zapret").ZapretFilters): Promise<void>;
+  testZapretStrategies(ids: import("./zapret").Strategy[]): Promise<void>;
+  cancelZapretTests(): Promise<void>;
   testZapret(): Promise<void>;
   checkZapret(): Promise<void>;
   monitorSummary(days: number): Promise<MonitorSummary>;

@@ -1,5 +1,7 @@
 import { isIP } from "node:net";
 import {
+  strategies,
+  strategyLabel,
   defaultZapretFilters,
   type ZapretFilters,
 } from "../../src/shared/api/zapret";
@@ -51,7 +53,9 @@ try {
   foreach ($entry in $zip.Entries) {
     if (-not $entry.FullName.StartsWith($env:SALO_ZAPRET_PREFIX, [StringComparison]::Ordinal)) { continue }
     $name = $entry.FullName.Substring($env:SALO_ZAPRET_PREFIX.Length)
-    if ($name -cmatch '^lua/(wssize-compensate|wssize-retry)\.lua$' -or $name -cmatch '^lists/(ipset-all\.txt(\.backup)?|ipset-exclude\.txt|list-exclude\.txt)$') {
+    if ($name -cmatch '^general( \([A-Z0-9 ]+\))?\.bat$') {
+      $name = 'filters/' + $name
+    } elseif ($name -cmatch '^lua/(wssize-compensate|wssize-retry|quic-upgrade)\.lua$' -or $name -cmatch '^lists/(ipset-all\.txt(\.backup)?|ipset-exclude\.txt|list-exclude\.txt)$') {
       $name = 'filters/' + [IO.Path]::GetFileName($name)
     } elseif ($name -cnotmatch '^(bin/(winws2\.exe|WinDivert\.dll|WinDivert64\.sys|cygwin1\.dll|[a-zA-Z0-9_-]+\.bin)|lua/(blobs|zapret-lib|zapret-antidpi)\.lua)$') { continue }
     $total += $entry.Length
@@ -67,12 +71,19 @@ const filterFiles = [
   "wssize-compensate.lua",
   "wssize-retry.lua",
 ];
-export async function hasFilterResources(version: string) {
+const recipeFile = (id: ZapretFilters["strategy"]) =>
+  strategyLabel(id).replace("General", "general") + ".bat";
+const allFiles = [
+  ...filterFiles,
+  "quic-upgrade.lua",
+  ...strategies.map(recipeFile),
+];
+export async function hasFilterResources(version: string, files = allFiles) {
   if (!versionPattern.test(version)) return false;
   const dir = path.join(root(), version, "filters");
   return (
     await Promise.all(
-      filterFiles.map((file) =>
+      files.map((file) =>
         fs
           .lstat(path.join(dir, file))
           .then((s) => s.isFile())
@@ -159,6 +170,7 @@ export async function installZip(version: string, bytes: Buffer) {
       if (!stat.isFile() || !stat.size) throw Error();
     }
     await prepareFilterResources(filters);
+    for (const file of allFiles) await fs.access(path.join(filters, file));
     const installed = path.join(root(), version);
     if ((await installedVersions()).includes(version)) {
       // An existing 1.1.12 install may be running. Publish only its new resources.
@@ -172,14 +184,14 @@ export async function installZip(version: string, bytes: Buffer) {
       if (!existing) await fs.rename(filters, target);
       else {
         if (!existing.isDirectory()) throw Error();
-        for (const file of filterFiles) {
+        for (const file of allFiles) {
           await fs
             .link(path.join(filters, file), path.join(target, file))
             .catch((e: NodeJS.ErrnoException) => {
               if (e.code !== "EEXIST") throw e;
             });
         }
-        if (!(await hasFilterResources(version))) throw Error();
+        if (!(await hasFilterResources(version, filterFiles))) throw Error();
       }
     } else await fs.rename(runtime, installed);
   } catch {
@@ -327,6 +339,96 @@ export function winwsArgs(
   }
   return args;
 }
+// Read the release command as data. Never execute the batch file or its service commands.
+export function releaseArgs(
+  source: string,
+  mode: Enabled,
+  settings: ZapretFilters,
+) {
+  const marker = '"%BIN%winws2.exe" ';
+  const pos = source.indexOf(marker);
+  if (pos < 0 || source.length > 65536)
+    throw Error("Неизвестный формат стратегии Flowseal");
+  const parts =
+    source
+      .slice(pos + marker.length)
+      .replace(/\^\s*\r?\n/g, " ")
+      .match(/(?:[^\s"]+|"[^"]*")+/g)
+      ?.map((v) => v.replaceAll('"', "")) ?? [];
+  const base = winwsArgs(mode, settings);
+  const wsStart = base.indexOf("--filter-tcp=443");
+  const hasWS = settings.youtubeWS !== "disabled" && mode !== "discord";
+  const wsEnd = hasWS ? base.indexOf("--new", wsStart) : -1;
+  const args: string[] = [];
+  const groups: string[][] = [[]];
+  for (const part of parts) {
+    if (part === "--new") groups.push([]);
+    else groups[groups.length - 1].push(part);
+  }
+  for (const group of groups) {
+    const name = group.find((v) => v.startsWith("--name="))?.slice(7);
+    if (group.includes("%YoutubeWSProfile%") && hasWS)
+      args.push(...base.slice(wsStart, wsEnd), "--new");
+    if (
+      (name?.startsWith("Discord") && mode === "youtube") ||
+      ((name === "Youtube" || name === "Googlevideo") && mode === "discord")
+    )
+      continue;
+    if (
+      (name?.startsWith("IP ") || name?.startsWith("GameFilter")) &&
+      settings.ipset === "none"
+    )
+      continue;
+    if (
+      name?.startsWith("GameFilter") &&
+      settings.game !== "both" &&
+      settings.game !== name.slice(11).toLowerCase()
+    )
+      continue;
+    for (let token of group) {
+      if (token === "%YoutubeWSProfile%") continue;
+      if (token === "%YoutubeWSOptions%") {
+        if (hasWS)
+          args.push(...base.slice(base.indexOf("--wf-tcp-empty=1"), wsStart));
+        continue;
+      }
+      if (token.startsWith("--wf-tcp-out=")) {
+        args.push(base[0]);
+        continue;
+      }
+      if (token.startsWith("--wf-udp-out=")) {
+        args.push(base[1]);
+        continue;
+      }
+      if (token.includes("-user.txt")) continue;
+      if (token === "--hostlist=%LISTS%list-google.txt")
+        token = "--hostlist-domains=" + zapretDomains("youtube").join(",");
+      if (token === "--hostlist=%LISTS%list-general.txt")
+        token = "--hostlist-domains=" + zapretDomains(mode).join(",");
+      if (token === "--ipset=%LISTS%ipset-all.txt") {
+        if (settings.ipset !== "loaded") continue;
+        token = "--ipset=../filters/addresses.txt";
+      }
+      token = token
+        .replace("%LISTS%", "../filters/")
+        .replace("%LUA%quic-upgrade.lua", "../filters/quic-upgrade.lua")
+        .replace("%LUA%", "../lua/")
+        .replace("%GameFilterTCP%", settings.tcpPorts)
+        .replace("%GameFilterUDP%", settings.udpPorts);
+      if (
+        !/^--(?:lua-init|lua-desync|blob|template|import|name|ipset-exclude|hostlist-exclude|hostlist-exclude-domains|hostlist-domains|ipset|filter-udp|filter-tcp|filter-l7|payload|out-range|ipcache-hostname|ipcache-lifetime)=/.test(
+          token,
+        ) ||
+        token.includes("%")
+      )
+        throw Error("Неподдерживаемый параметр стратегии Flowseal");
+      args.push(token);
+    }
+    args.push("--new");
+  }
+  args.pop();
+  return args;
+}
 // Limit interception to uplinks so WinDivert does not modify packets before TUN routing.
 async function uplinkFilter() {
   const script = [
@@ -362,15 +464,33 @@ export async function startWinws(
   if (
     (filters.ipset !== "none" ||
       (mode !== "discord" && filters.youtubeWS !== "disabled")) &&
-    !(await hasFilterResources(version))
+    !(await hasFilterResources(version, filterFiles))
   )
     throw Error(
       "Нужны файлы фильтров. Нажмите «Проверить обновления» для загрузки",
     );
   const cwd = path.join(root(), version, "bin");
+  const recipe = await fs
+    .readFile(
+      path.join(root(), version, "filters", recipeFile(filters.strategy)),
+      "utf8",
+    )
+    .catch((e: NodeJS.ErrnoException) => {
+      if (
+        e.code === "ENOENT" &&
+        (filters.strategy === "general" || filters.strategy === "alt2")
+      )
+        return null;
+      throw Error("Загрузите файлы стратегий через «Проверить обновления»");
+    });
   const child = spawn(
     path.join(cwd, "winws2.exe"),
-    [...winwsArgs(mode, filters), await uplinkFilter()],
+    [
+      ...(recipe === null
+        ? winwsArgs(mode, filters)
+        : releaseArgs(recipe, mode, filters)),
+      await uplinkFilter(),
+    ],
     {
       cwd,
       windowsHide: true,
