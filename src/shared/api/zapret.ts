@@ -89,3 +89,108 @@ export function readZapretFilters(value: unknown): ZapretFilters {
     udpPorts: ports("udpPorts"),
   };
 }
+
+// File names and Lua identifiers in the pinned v2 strategy pack.
+export const rustBlobs: Readonly<Record<string, string>> = {
+  "quic_initial_4pda_to.bin": "quic_4pda",
+  "quic_initial_5ka_ru.bin": "quic_5ka",
+  "quic_initial_lemana_pro.bin": "quic_lemana",
+  "quic_initial_rutube_ru.bin": "quic_rutube",
+  "quic_initial_steam_chat_com.bin": "quic_steam_chat",
+  "quic_initial_steamcommunity_com.bin": "quic_steamcomm",
+  "quic_initial_steamstatic_com.bin": "quic_steamstatic",
+  "quic_initial_tencent_com.bin": "quic_tencent",
+  "quic_initial_www_google_com.bin": "quic_google",
+  "quic_initial_www_google_com_2.bin": "quic_google2",
+  "quic_initial_www_google_com_3.bin": "quic_google3",
+  "stun.bin": "stun",
+  "stun2.bin": "stun2",
+  "tls_clienthello_4pda_to.bin": "tls_4pda",
+  "tls_clienthello_5ka_ru.bin": "tls_5ka",
+  "tls_clienthello_awswaf_com.bin": "tls_awswaf",
+  "tls_clienthello_max_ru.bin": "tls_onetrust",
+  "tls_clienthello_sochi_park.bin": "tls_sochi_park",
+  "tls_clienthello_steam_chat_com.bin": "tls_steam_chat",
+  "tls_clienthello_steamstatic_com.bin": "tls_steamstatic",
+  "tls_clienthello_teamspeak_com.bin": "tls_teamspeak",
+  "tls_clienthello_www_google_com.bin": "tls_google",
+  "tls_clienthello_www_google_com_2.bin": "tls_google2",
+  "tls_clienthello_www_google_com_3.bin": "tls_google3",
+  "tls_clienthello_www_sferum_ru.bin": "tls_sferum",
+};
+
+export interface RustSettings extends ZapretFilters {
+  backend: "nftables" | "iptables";
+  customIps: string;
+  ttl: number | null;
+  interfaceName: string;
+  fakeDiscord: string;
+  fakeGame: string;
+}
+
+export const defaultRustSettings: RustSettings = {
+  ...defaultZapretFilters,
+  youtubeWS: "ws-disorder",
+  backend: "nftables",
+  customIps: "",
+  ttl: null,
+  interfaceName: "any",
+  fakeDiscord: "quic_initial_steamcommunity_com.bin",
+  fakeGame: "quic_initial_4pda_to.bin",
+};
+
+export function allowedInterface(name: string) {
+  return (
+    /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$/.test(name) &&
+    !/^(?:lo$|tun|salo)/.test(name)
+  );
+}
+
+export function readRustSettings(value: unknown): RustSettings {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Неверные настройки Zapret-Rust");
+  const {
+    backend,
+    customIps,
+    ttl,
+    interfaceName,
+    fakeDiscord,
+    fakeGame,
+    ...rest
+  } = value as Record<string, unknown>;
+  if (backend !== "nftables" && backend !== "iptables")
+    throw Error("Неизвестный фаервол Zapret-Rust");
+  if (
+    typeof customIps !== "string" ||
+    customIps.length > 4096 ||
+    /[^0-9a-fA-F.:,\s/]/.test(customIps)
+  )
+    throw Error("Укажите IP-адреса или подсети через запятую");
+  const ips = customIps
+    .split(/[,\s]+/)
+    .filter(Boolean)
+    .join(",");
+  if (
+    ttl !== null &&
+    (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 3 || ttl > 20)
+  )
+    throw Error("Укажите TTL от 3 до 20 или выберите автоматический режим");
+  if (typeof interfaceName !== "string" || !allowedInterface(interfaceName))
+    throw Error("Неверный сетевой интерфейс Zapret-Rust");
+  if (
+    typeof fakeDiscord !== "string" ||
+    !Object.hasOwn(rustBlobs, fakeDiscord) ||
+    typeof fakeGame !== "string" ||
+    !Object.hasOwn(rustBlobs, fakeGame)
+  )
+    throw Error("Неизвестный файл UDP для Zapret-Rust");
+  return {
+    ...readZapretFilters(rest),
+    backend,
+    customIps: ips,
+    ttl,
+    interfaceName,
+    fakeDiscord,
+    fakeGame,
+  };
+}

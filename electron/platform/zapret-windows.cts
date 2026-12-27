@@ -73,7 +73,7 @@ const filterFiles = [
   "wssize-compensate.lua",
   "wssize-retry.lua",
 ];
-const recipeFile = (id: ZapretFilters["strategy"]) =>
+export const recipeFile = (id: ZapretFilters["strategy"]) =>
   strategyLabel(id).replace("General", "general") + ".bat";
 const allFiles = [
   ...filterFiles,
@@ -412,7 +412,7 @@ export function releaseArgs(
   const marker = '"%BIN%winws2.exe" ';
   const pos = source.indexOf(marker);
   if (pos < 0 || source.length > 65536)
-    throw Error("Неизвестный формат стратегии Flowseal");
+    throw Error("Неизвестный формат стратегии Zapret");
   const parts =
     source
       .slice(pos + marker.length)
@@ -485,7 +485,7 @@ export function releaseArgs(
         ) ||
         token.includes("%")
       )
-        throw Error("Неподдерживаемый параметр стратегии Flowseal");
+        throw Error("Неподдерживаемый параметр стратегии Zapret");
       args.push(token);
     }
     args.push("--new");
@@ -494,7 +494,7 @@ export function releaseArgs(
   return args;
 }
 // Limit interception to uplinks so WinDivert does not modify packets before TUN routing.
-async function uplinkFilter() {
+export async function uplinkFilter() {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "$physical = @(Get-NetAdapter -Physical | Select-Object -ExpandProperty ifIndex)",

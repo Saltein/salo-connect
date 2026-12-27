@@ -106,7 +106,7 @@ test("installed sing-box accepts all templates, matchers and outbound types", as
       const file = path.join(dir, "config.json");
       const config = ConfigCompiler.compile({
         platform,
-        zapretAvailable: platform === "win32",
+        zapretAvailable: true,
         selectedId: a.id,
         profiles: [a, b],
         ruleSetFiles: { [id]: dataset, "geosite:category-ru": dataset },

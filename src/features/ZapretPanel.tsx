@@ -1,3 +1,5 @@
+import { strategyLabel } from "@/shared/api/zapret";
+import { ZapretTools } from "./ZapretTools";
 import { useState } from "react";
 import { useBusy, useCommands } from "@/entities/client";
 import type { Snapshot, ZapretMode } from "@/shared/api/contracts";
@@ -12,7 +14,13 @@ const labels: Record<Services, string> = {
   youtube: "Только YouTube",
 };
 
-export function ZapretPanel({ data }: { data: Snapshot }) {
+export function ZapretPanel({
+  data,
+  onSettings,
+}: {
+  data: Snapshot;
+  onSettings: () => void;
+}) {
   const { act } = useCommands();
   const busy = useBusy();
   const [selected, select] = useState<Services>();
@@ -21,20 +29,34 @@ export function ZapretPanel({ data }: { data: Snapshot }) {
   const mode =
     status.mode !== "off"
       ? status.mode
-      : (selected ??
-        (data.zapretMode && data.zapretMode !== "off"
-          ? data.zapretMode
-          : "both"));
+      : (selected ?? data.zapretServices ?? "both");
+  const name = status.engine === "rust" ? "Zapret-Rust" : "Zapret · Flowseal";
+  const incomplete =
+    status.rust && !(status.rust.cli && status.rust.core && status.rust.pack);
+  if ((!status.installed || incomplete) && !status.running)
+    return (
+      <Panel className={s.compact}>
+        <div className={s.heading}>
+          <h2>{name}</h2>
+          <Button onClick={onSettings}>
+            {status.installed ? "К восстановлению" : "К установке"}
+          </Button>
+        </div>
+        <small>
+          {status.checking
+            ? "Проверяем релизы…"
+            : status.installed
+              ? "Проверьте ядро и стратегии в настройках."
+              : "YouTube и Discord напрямую, с VPN или без него."}
+        </small>
+      </Panel>
+    );
   const disabled =
-    !!busy ||
-    !!data.loadingError ||
-    status.checking ||
-    status.testing ||
-    status.batch?.active;
+    !!busy || !!data.loadingError || status.testing || status.batch?.active;
   return (
     <Panel className={s.compact}>
       <div className={s.heading}>
-        <h2>Zapret</h2>
+        <h2>{name}</h2>
         <small aria-live="polite">
           {status.batch?.active
             ? "Проверка стратегий"
@@ -43,12 +65,29 @@ export function ZapretPanel({ data }: { data: Snapshot }) {
               : "Остановлен"}
         </small>
       </div>
+      {status.engine === "rust" && (
+        <div className={s.actions}>
+          <small>
+            Стратегия ·{" "}
+            {strategyLabel(data.zapretRustSettings?.strategy ?? "general")}
+          </small>
+          <Button onClick={onSettings}>Настроить</Button>
+        </div>
+      )}
       <div className={s.actions}>
         <select
           aria-label="Сервисы для отдельного запуска Zapret"
           value={mode}
-          disabled={disabled || !!status.running}
-          onChange={(event) => select(event.target.value as Services)}
+          disabled={disabled}
+          onChange={(event) => {
+            const next = event.target.value as Services;
+            if (status.running) {
+              void act("zapret", async () => {
+                await window.vpn.setZapret(next);
+                select(next);
+              });
+            } else select(next);
+          }}
         >
           {Object.entries(labels).map(([id, label]) => (
             <option key={id} value={id}>
@@ -68,6 +107,12 @@ export function ZapretPanel({ data }: { data: Snapshot }) {
           {status.running ? "Остановить" : "Запустить"}
         </Button>
       </div>
+      <small>
+        {status.running
+          ? "Новые соединения выбранных сервисов идут напрямую."
+          : "Запустите Zapret, чтобы открывать выбранные сервисы в обход VPN."}
+      </small>
+      {status.error && <small role="alert">{status.error}</small>}
       <details className={s.debug}>
         <summary>
           Диагностика{status.error || status.updateError ? " · ошибка" : ""}
@@ -78,7 +123,7 @@ export function ZapretPanel({ data }: { data: Snapshot }) {
             : "Установленная версия: " + (status.installed ?? "нет данных")}
         </small>
         {status.updateError && <p>Обновление: {status.updateError}</p>}
-        {status.error && <p>{status.error}</p>}
+        <ZapretTools data={data} />
         {status.diagnostics?.length ? (
           <ol>
             {status.diagnostics.map(({ at, message }, i) => (

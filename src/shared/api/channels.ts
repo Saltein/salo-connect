@@ -3,10 +3,12 @@ import type { DesktopApi, Notice, Ping, Snapshot } from "./contracts";
 export interface Commands extends Pick<
   DesktopApi,
   | "setZapret"
+  | "setZapretRustSettings"
   | "setZapretFilters"
   | "testZapretStrategies"
   | "cancelZapretTests"
   | "testZapret"
+  | "setZapretOptions"
   | "checkZapret"
   | "exportRouting"
   | "saveRouting"

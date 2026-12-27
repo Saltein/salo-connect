@@ -1,229 +1,153 @@
 import { ZapretFilterSettings } from "./ZapretFilterSettings";
-import { useState } from "react";
 import {
+  defaultRustSettings,
   strategies,
   strategyLabel,
-  type Strategy,
-  defaultZapretFilters,
 } from "@/shared/api/zapret";
-import s from "./ZapretSettings.module.scss";
 import { useBusy, useCommands } from "@/entities/client";
-import type { Snapshot, ZapretMode } from "@/shared/api/contracts";
+import type { Snapshot, ZapretEngine } from "@/shared/api/contracts";
 import { Button } from "@/shared/ui/Button";
 import { Panel } from "@/shared/ui/Panel";
-import controls from "@/shared/styles/controls.module.scss";
+import { Switch } from "@/shared/ui/Switch";
+import s from "./ZapretSettings.module.scss";
 
 export function ZapretSettings({ data }: { data: Snapshot }) {
   const { act } = useCommands();
   const busy = useBusy();
-  const [selected, setSelected] = useState<Strategy[]>([]);
   const status = data.zapret;
   if (!status) return null;
-  const set = (mode: ZapretMode) =>
-    act("zapret", () => window.vpn.setZapret(mode));
-  const disabled = !!busy || !!data.loadingError || status.checking;
-  const filters = data.zapretFilters ?? defaultZapretFilters;
+  const { engine, supported, checking, installed, running, available } = status;
+  const rust = engine === "rust" ? status.rust : undefined;
+  const settings = data.zapretRustSettings ?? defaultRustSettings;
+  const repair = installed && rust && !(rust.core && rust.pack && rust.cli);
+  const auto = data.zapretAutoUpdate ?? true;
+  const disabled =
+    !!busy ||
+    !!data.loadingError ||
+    checking ||
+    status.testing ||
+    !!status.batch?.active;
+  const options = (next: ZapretEngine, enabled: boolean) =>
+    act("zapret-options", () => window.vpn.setZapretOptions(next, enabled));
   return (
-    <Panel>
-      <div className={controls["setting-row"]}>
-        <div>
-          <h2>Zapret для Discord и YouTube</h2>
-          <small>
-            {status.supported
-              ? "Выбранные сервисы открываются напрямую даже при включённом VPN. После смены режима заново откройте видео или голосовой канал."
-              : "Сборка Flowseal с драйвером WinDivert доступна для Windows x64."}
-          </small>
-        </div>
-        {status.supported && (
-          <select
-            aria-label="Сервисы для Zapret"
-            value={data.zapretMode ?? "off"}
-            disabled={disabled}
-            onChange={(e) => void set(e.target.value as ZapretMode)}
-          >
-            <option value="off">Выключен</option>
-            <option value="youtube">Только YouTube</option>
-            <option value="discord">Только Discord</option>
-            <option value="both">Discord и YouTube</option>
-          </select>
-        )}
+    <Panel id="zapret-settings" className={s.compact}>
+      <div className={s.heading}>
+        <h2>Zapret для Discord и YouTube</h2>
+        {supported &&
+          (data.platform === "win32" ? (
+            <select
+              aria-label="Сборка Zapret"
+              disabled={disabled || !!running}
+              value={engine}
+              onChange={(event) =>
+                void options(event.target.value as ZapretEngine, auto)
+              }
+            >
+              <option value="flowseal">Flowseal</option>
+              <option value="rust">Zapret-Rust</option>
+            </select>
+          ) : (
+            <b>Zapret-Rust</b>
+          ))}
       </div>
-      {status.supported && (
-        <div className={controls["setting-row"]}>
-          <div aria-live="polite">
+      {!supported ? (
+        <small>Zapret доступен на Windows и Linux x64.</small>
+      ) : (
+        <>
+          <small>
+            {running && data.platform === "win32"
+              ? "Для смены сборки остановите Zapret на главном экране."
+              : "Запуск и выбор сервисов находятся на главном экране."}
+            {data.platform === "linux" &&
+              " Для запуска нужны polkit и выбранный фаервол."}
+          </small>
+          {engine === "rust" && !installed && (
             <small>
-              {status.running
-                ? "Запущен Zapret " + status.running
-                : "Zapret остановлен."}{" "}
-              {status.checking
-                ? "Проверяем релизы Flowseal…"
-                : status.installed
-                  ? "Установлена версия " + status.installed + "."
-                  : "Установленной версии нет."}
+              Вместе с Zapret-Rust установятся ядро zapret2 v1.0.8 и набор из{" "}
+              {strategies.length} стратегий 2.0.0.
             </small>
-            {status.updateError && (
-              <small>Обновление: {status.updateError}</small>
-            )}
-            {status.error && <small>{status.error}</small>}
-          </div>
-          <div className={controls["button-row"]}>
-            {data.zapretMode &&
-              data.zapretMode !== "off" &&
-              status.mode !== data.zapretMode && (
-                <Button
-                  disabled={disabled}
-                  onClick={() => set(data.zapretMode!)}
-                >
-                  Повторить запуск
-                </Button>
+          )}
+          <div className={s.actions}>
+            <div aria-live="polite">
+              <b>
+                {repair
+                  ? "Комплект требует восстановления"
+                  : installed
+                    ? "Установлена версия " + installed
+                    : "Сборка не установлена"}
+              </b>
+              {rust && installed && (
+                <small>
+                  CLI {rust.cli ? installed : "не прошёл проверку"} · Ядро{" "}
+                  {rust.core ? "v1.0.8" : "не найдено или повреждено"} ·
+                  Стратегии{" "}
+                  {rust.pack
+                    ? "2.0.0 (" + strategies.length + ")"
+                    : "не найдены или повреждены"}
+                </small>
               )}
+              {checking ? (
+                <small>Проверяем релиз, ядро и стратегии…</small>
+              ) : (
+                available &&
+                available !== installed && (
+                  <small>Последний релиз · {available}</small>
+                )
+              )}
+              {running && installed && installed !== running && (
+                <small>
+                  Сейчас работает {running}. Новая версия применится при
+                  следующем запуске Zapret.
+                </small>
+              )}
+            </div>
             <Button
+              variant={installed ? "secondary" : "primary"}
               disabled={disabled}
               onClick={() =>
                 act("zapret-update", () => window.vpn.checkZapret())
               }
             >
-              Проверить обновления
+              {repair
+                ? "Восстановить комплект"
+                : !installed
+                  ? "Установить"
+                  : available && available !== installed
+                    ? "Обновить"
+                    : "Проверить обновления"}
             </Button>
           </div>
-        </div>
-      )}
-      {status.supported && (
-        <>
-          <details className={s.filters}>
-            <summary>Стратегия и фильтры</summary>
-            <ZapretFilterSettings
-              key={JSON.stringify(filters)}
-              saved={filters}
+          <div className={s.actions}>
+            <small>
+              Автоматически обновлять установленную сборку при запуске
+            </small>
+            <Switch
+              aria-label="Автообновление Zapret"
+              checked={auto}
               disabled={disabled}
+              onChange={(event) => void options(engine, event.target.checked)}
             />
-          </details>
-          <div className={controls["setting-row"]}>
-            <div>
-              <b>Проверка доступности</b>
-              <small>
-                {status.running
-                  ? "HTTPS-проверка выбранных сервисов с текущими настройками."
-                  : "Сначала включите Zapret."}
-              </small>
-            </div>
-            <Button
-              disabled={disabled || status.testing || !status.running}
-              onClick={() => act("zapret-test", () => window.vpn.testZapret())}
-            >
-              {status.testing ? "Проверяем…" : "Проверить работу Zapret"}
-            </Button>
           </div>
-          <details className={s.filters}>
-            <summary>Проверить несколько стратегий</summary>
-            <p>
-              Проверка по очереди запустит стратегии для выбранных сервисов,
-              затем вернёт исходный режим. При выключенном Zapret проверяются
-              оба сервиса.
-            </p>
-            <fieldset disabled={disabled || status.batch?.active}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={selected.length === strategies.length}
-                  onChange={(e) =>
-                    setSelected(e.target.checked ? [...strategies] : [])
-                  }
-                />
-                Выбрать все ({strategies.length})
-              </label>
-              {strategies.map((id) => (
-                <label key={id}>
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(id)}
-                    onChange={(e) =>
-                      setSelected(
-                        e.target.checked
-                          ? [...selected, id]
-                          : selected.filter((s) => s !== id),
-                      )
-                    }
-                  />
-                  {strategyLabel(id)}
-                </label>
-              ))}
-              <Button
-                disabled={!selected.length || !status.installed}
-                onClick={() =>
-                  act("zapret-batch", () =>
-                    window.vpn.testZapretStrategies(selected),
-                  )
+          {engine === "rust" && (
+            <details className={s.filters}>
+              <summary>
+                Стратегия и настройки · {strategyLabel(settings.strategy)}
+              </summary>
+              <ZapretFilterSettings
+                key={JSON.stringify(settings)}
+                saved={settings}
+                disabled={disabled}
+                interfaces={
+                  data.platform === "linux"
+                    ? (rust?.interfaces ?? [])
+                    : undefined
                 }
-              >
-                Проверить выбранные ({selected.length})
-              </Button>
-            </fieldset>
-            {status.batch?.active && (
-              <>
-                <small>
-                  {status.batch.current} · завершено {status.batch.rows.length}{" "}
-                  из {status.batch.total}
-                </small>
-                <Button
-                  onClick={() =>
-                    act("zapret-cancel", () => window.vpn.cancelZapretTests())
-                  }
-                >
-                  Остановить проверку
-                </Button>
-              </>
-            )}
-            {status.batch?.rows.map((row) => (
-              <div key={row.strategy}>
-                <b>
-                  {row.strategy}
-                  {row.results.length
-                    ? " · доступно " +
-                      row.results.filter((r) => r.ok).length +
-                      " из " +
-                      row.results.length
-                    : ""}
-                </b>
-                <small>
-                  {row.error ||
-                    row.results
-                      .map(
-                        (r) =>
-                          r.name +
-                          " — " +
-                          (r.ok ? "доступен" : "ошибка") +
-                          " (" +
-                          r.detail +
-                          ", " +
-                          r.ms +
-                          " мс)",
-                      )
-                      .join(" · ")}
-                </small>
-              </div>
-            ))}
-          </details>
-          <div aria-live="polite">
-            {status.lastCheck && (
-              <>
-                <small>
-                  Проверено в{" "}
-                  {new Date(status.lastCheck.checkedAt).toLocaleTimeString()}.
-                  Успешно {status.lastCheck.results.filter((r) => r.ok).length}{" "}
-                  из {status.lastCheck.results.length}.
-                </small>
-                <ul className={s.results}>
-                  {status.lastCheck.results.map((r) => (
-                    <li key={r.name}>
-                      {r.name} — {r.ok ? "доступен" : "ошибка"} · {r.detail} ·{" "}
-                      {r.ms} мс
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
+              />
+            </details>
+          )}
+          {status.updateError && (
+            <small role="alert">{status.updateError}</small>
+          )}
         </>
       )}
     </Panel>

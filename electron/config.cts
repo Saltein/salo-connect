@@ -90,7 +90,7 @@ function compileSingBoxConfig({
         outbound: "direct",
       });
     rules.push({ action: "sniff" }, { protocol: "dns", action: "hijack-dns" });
-    if (zapretAvailable) rules.push(...singZapretRules());
+    if (zapretAvailable) rules.push(...singZapretRules(platform));
     rules.push(...compiled.rules);
   }
   const final = compiled?.final ?? target;

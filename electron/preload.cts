@@ -19,10 +19,12 @@ contextBridge.exposeInMainWorld(
   "vpn",
   Object.freeze({
     setZapret: invoke("setZapret"),
+    setZapretRustSettings: invoke("setZapretRustSettings"),
     setZapretFilters: invoke("setZapretFilters"),
     testZapretStrategies: invoke("testZapretStrategies"),
     cancelZapretTests: invoke("cancelZapretTests"),
     testZapret: invoke("testZapret"),
+    setZapretOptions: invoke("setZapretOptions"),
     checkZapret: invoke("checkZapret"),
     exportRouting: invoke("exportRouting"),
     saveRouting: invoke("saveRouting"),

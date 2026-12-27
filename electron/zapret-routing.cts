@@ -1,6 +1,36 @@
-import type { ZapretMode } from "../src/shared/api/contracts";
+import { isIP } from "node:net";
+import { readRustSettings } from "../src/shared/api/zapret";
+import type { ZapretEngine, ZapretMode } from "../src/shared/api/contracts";
 import type { SingRule } from "./profile-routing.cjs";
 import type { XrayRule } from "./xray-config.cjs";
+
+export function validateRustSettings(value: unknown) {
+  const settings = readRustSettings(value);
+  if (settings.customIps)
+    for (const entry of settings.customIps.split(",")) {
+      const [address, prefix, ...extra] = entry.split("/");
+      const family = isIP(address);
+      if (
+        !family ||
+        extra.length ||
+        (prefix !== undefined &&
+          (!/^(?:0|[1-9]\d{0,2})$/.test(prefix) ||
+            Number(prefix) > (family === 4 ? 32 : 128)))
+      )
+        throw Error("Проверьте IP-адреса и маски подсетей Zapret-Rust");
+    }
+  return settings;
+}
+
+export function readZapretEngine(
+  value: unknown,
+  platform: string = process.platform,
+): ZapretEngine {
+  if (value === "rust" && (platform === "linux" || platform === "win32"))
+    return value;
+  if (value === "flowseal" && platform === "win32") return value;
+  throw Error("Эта сборка Zapret недоступна на вашей платформе");
+}
 
 export function readZapretMode(value: unknown): ZapretMode {
   if (
@@ -65,11 +95,23 @@ export function zapretDomains(mode: ZapretMode) {
     ...(includesDiscord(mode) ? discord : []),
   ];
 }
-const discordProcesses = ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"];
+const discordProcesses =
+  process.platform === "win32"
+    ? ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"]
+    : [
+        "Discord",
+        "DiscordPTB",
+        "DiscordCanary",
+        "discord",
+        "discordptb",
+        "discordcanary",
+      ];
 export const clashMode = (mode: ZapretMode) =>
   mode === "off" ? "Rule" : "zapret-" + mode;
 
-export function singZapretRules(): SingRule[] {
+export function singZapretRules(
+  platform: string = process.platform,
+): SingRule[] {
   return (["discord", "youtube", "both"] as const).flatMap((mode) => {
     const route = {
       inbound: ["tun-in"],
@@ -83,9 +125,13 @@ export function singZapretRules(): SingRule[] {
         ? [
             {
               ...route,
-              process_path_regex: [
-                "(?i)(?:^|[\\\\/])Discord(?:PTB|Canary)?\\.exe$",
-              ],
+              ...(platform === "linux"
+                ? { process_path_regex: ["(?i)(?:^|/)discord(?:ptb|canary)?$"] }
+                : {
+                    process_path_regex: [
+                      "(?i)(?:^|[\\\\/])Discord(?:PTB|Canary)?\\.exe$",
+                    ],
+                  }),
             },
           ]
         : []),

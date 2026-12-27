@@ -102,6 +102,7 @@ export interface AppUpdate {
   phase: "idle" | "checking" | "current" | "available" | "installing" | "error";
   message: string;
 }
+export type ZapretEngine = "flowseal" | "rust";
 export type ZapretMode = "off" | "discord" | "youtube" | "both";
 export interface ZapretCheck {
   checkedAt: number;
@@ -113,9 +114,12 @@ export interface ZapretBatch {
   active: boolean;
   current: string;
   total: number;
-  rows: {strategy: string; results: ZapretCheck["results"]; error: string}[];
+  rows: { strategy: import("./zapret").Strategy; results: ZapretCheck["results"]; error: string }[];
 }
 export interface ZapretStatus {
+  rust?: {cli:boolean; core:boolean; pack:boolean; interfaces:string[]};
+  engine: ZapretEngine;
+  available: string | null;
   diagnostics?: { at: number; message: string }[];
   batch?: ZapretBatch;
   testing: boolean;
@@ -129,6 +133,10 @@ export interface ZapretStatus {
   error: string;
 }
 export interface Snapshot extends Preferences {
+  zapretEngine?: ZapretEngine;
+  zapretAutoUpdate?: boolean;
+  zapretServices?: Exclude<ZapretMode, "off">;
+  zapretRustSettings?: import("./zapret").RustSettings;
   zapretFilters?: import("./zapret").ZapretFilters;
   zapretMode?: ZapretMode;
   zapret?: ZapretStatus;
@@ -191,10 +199,12 @@ export interface ImportResult {
 type Listener<T> = (listener: (value: T) => void) => () => void;
 export interface DesktopApi {
   setZapret(mode: ZapretMode): Promise<void>;
+  setZapretRustSettings(filters: import("./zapret").RustSettings): Promise<void>;
   setZapretFilters(filters: import("./zapret").ZapretFilters): Promise<void>;
   testZapretStrategies(ids: import("./zapret").Strategy[]): Promise<void>;
   cancelZapretTests(): Promise<void>;
   testZapret(): Promise<void>;
+  setZapretOptions(engine: ZapretEngine, autoUpdate: boolean): Promise<void>;
   checkZapret(): Promise<void>;
   monitorSummary(days: number): Promise<MonitorSummary>;
   monitorRows(query: MonitorQuery): Promise<MonitorPage>;

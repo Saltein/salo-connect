@@ -3,11 +3,16 @@ import {
   strategies,
   strategyLabel,
   type Strategy,
+  defaultRustSettings,
   defaultZapretFilters,
   type ZapretFilters,
 } from "../src/shared/api/zapret";
 import { testZapretEndpoints } from "./zapret-check.cjs";
-import type { ZapretMode, ZapretStatus } from "../src/shared/api/contracts";
+import type {
+  ZapretEngine,
+  ZapretMode,
+  ZapretStatus,
+} from "../src/shared/api/contracts";
 import { fetchBytes } from "./net.cjs";
 import { verifyArchive } from "./engine-installer.cjs";
 import {
@@ -19,14 +24,30 @@ import {
   versionPattern,
   zapretSupported,
 } from "./platform/zapret-windows.cjs";
+import {
+  inspectRust,
+  installRust,
+  rustResources,
+  rustSupported,
+  rustVersions,
+  startRust,
+} from "./platform/zapret-rust.cjs";
 import { scrub } from "./diagnostics-service.cjs";
-import { errorMessage } from "./errors";
+import { errorMessage, NetworkError } from "./errors";
 
-const repo = "Flowseal/zapret-discord-youtube";
+const repositories = {
+  flowseal: "Flowseal/zapret-discord-youtube",
+  rust: "Sergeydigl3/zapret-discord-youtube-rust",
+};
 type Enabled = Exclude<ZapretMode, "off">;
-export function zapretRelease(raw: unknown) {
+export function zapretRelease(
+  raw: unknown,
+  engine: ZapretEngine = "flowseal",
+  platform: string = process.platform,
+) {
+  const repo = repositories[engine];
   const invalid = () =>
-    Error("GitHub не вернул стабильный ZIP-релиз Flowseal с SHA-256");
+    Error("GitHub не вернул совместимый стабильный релиз Zapret с SHA-256");
   if (
     !raw ||
     typeof raw !== "object" ||
@@ -40,9 +61,23 @@ export function zapretRelease(raw: unknown) {
     !Array.isArray(raw.assets)
   )
     throw invalid();
-  const version = raw.tag_name.replace(/^v/, "");
+  if (
+    engine === "rust" &&
+    (!raw.tag_name.startsWith("zapret-rust-v") ||
+      !["win32", "linux"].includes(platform))
+  )
+    throw invalid();
+  const version =
+    engine === "rust"
+      ? raw.tag_name.slice("zapret-rust-v".length)
+      : raw.tag_name.replace(/^v/, "");
   if (!versionPattern.test(version)) throw invalid();
-  const name = "zapret-discord-youtube-" + version + ".zip";
+  const name =
+    engine === "flowseal"
+      ? "zapret-discord-youtube-" + version + ".zip"
+      : platform === "win32"
+        ? "zapret-rust-windows-x86_64.exe"
+        : "zapret-rust-linux-x86_64";
   const url =
     "https://github.com/" +
     repo +
@@ -70,6 +105,7 @@ export function zapretRelease(raw: unknown) {
   };
 }
 const windows = {
+  engine: "flowseal" as const,
   supported: zapretSupported,
   list: installedVersions,
   resources: hasFilterResources,
@@ -81,6 +117,32 @@ const windows = {
 type Runtime = Omit<Awaited<ReturnType<typeof startWinws>>, "exitDetail"> & {
   readonly exitDetail?: string;
 };
+type Platform = Omit<typeof windows, "start" | "engine"> & {
+  engine?: ZapretEngine;
+  inspect?: typeof inspectRust;
+  start(
+    version: string,
+    mode: Enabled,
+    filters: ZapretFilters,
+  ): Promise<Runtime>;
+};
+export function zapretPlatform(
+  engine: ZapretEngine = process.platform === "win32" ? "flowseal" : "rust",
+): Platform {
+  return engine === "flowseal"
+    ? windows
+    : {
+        engine,
+        supported: rustSupported,
+        list: rustVersions,
+        inspect: inspectRust,
+        resources: rustResources,
+        install: installRust,
+        start: startRust,
+        test: testZapretEndpoints,
+        fetch: fetchBytes,
+      };
+}
 type Session = {
   runtime: Runtime;
   version: string;
@@ -99,16 +161,12 @@ export class ZapretService {
     private routes: (mode: ZapretMode) => Promise<void>,
     private serialize: (task: () => Promise<void>) => Promise<void>,
     private publish: () => void,
-    private platform: Omit<typeof windows, "start"> & {
-      start(
-        version: string,
-        mode: Enabled,
-        filters: ZapretFilters,
-      ): Promise<Runtime>;
-    } = windows,
+    private platform: Platform = zapretPlatform(),
     private onCrash?: () => void,
   ) {
     this.state = {
+      engine: platform.engine ?? "flowseal",
+      available: null,
       supported: platform.supported,
       diagnostics: [],
       testing: false,
@@ -130,15 +188,46 @@ export class ZapretService {
   }
   private requireSupported() {
     if (!this.platform.supported)
-      throw Error("Сборка Flowseal доступна на Windows x64");
+      throw Error("Zapret доступен на Windows и Linux x64");
   }
-  check() {
+  async select(engine: ZapretEngine, persist: () => Promise<void>) {
+    this.requireSupported();
+    if (engine === this.state.engine) {
+      await persist();
+      this.publish();
+      return;
+    }
+    const next = zapretPlatform(engine);
+    if (!next.supported)
+      throw Error("Сборка Zapret недоступна на этой платформе");
+    if (this.session || this.changing || this.pending)
+      throw Error("Дождитесь окончания операции и остановите Zapret");
+    this.changing = true;
+    try {
+      const [installed] = await next.list();
+      await persist();
+      this.platform = next;
+      this.state.engine = engine;
+      this.state.rust = undefined;
+      this.state.installed = installed ?? null;
+      this.state.available = null;
+      this.state.lastCheck = null;
+      this.state.batch = undefined;
+      this.state.diagnostics = [];
+      this.state.error = this.state.updateError = "";
+    } finally {
+      this.changing = false;
+    }
+    this.publish();
+  }
+  check(policy: "manual" | "auto" | "notify" = "manual") {
     this.requireSupported();
     if (this.pending) return this.pending;
+    if (this.changing) throw Error("Дождитесь окончания операции Zapret");
     this.state.checking = true;
     this.state.updateError = "";
     this.publish();
-    this.pending = this.update()
+    this.pending = this.update(policy)
       .catch((e) => {
         this.state.updateError = scrub(errorMessage(e));
       })
@@ -149,13 +238,18 @@ export class ZapretService {
       });
     return this.pending;
   }
-  private async update() {
+  private async update(policy: "manual" | "auto" | "notify") {
+    const engine = this.state.engine;
     const signal = this.cancel.signal;
     const [current] = await this.platform.list();
     signal.throwIfAborted();
     this.state.installed = current ?? null;
+    this.state.rust = await this.platform.inspect?.(current);
+    this.publish();
     const metadata = await this.platform.fetch(
-      "https://api.github.com/repos/" + repo + "/releases/latest",
+      "https://api.github.com/repos/" +
+        repositories[engine] +
+        "/releases/latest",
       {
         max: 256 * 1024,
         timeout: 10000,
@@ -163,7 +257,15 @@ export class ZapretService {
         headers: { Accept: "application/vnd.github+json" },
       },
     );
-    const asset = zapretRelease(JSON.parse(metadata.body.toString("utf8")));
+    const asset = zapretRelease(
+      JSON.parse(metadata.body.toString("utf8")),
+      engine,
+    );
+    this.state.available =
+      current && compareVersions(current, asset.version) > 0
+        ? null
+        : asset.version;
+    if (policy === "notify" || (!current && policy !== "manual")) return;
     if (
       current &&
       (compareVersions(current, asset.version) > 0 ||
@@ -175,12 +277,15 @@ export class ZapretService {
       timeout: 45000,
       signal,
     });
-    if (file.body.length !== asset.size) throw Error("Неполный архив Zapret");
+    if (file.body.length !== asset.size) throw Error("Неполный файл Zapret");
     verifyArchive(file.body, asset.hash, "Zapret");
     await this.serialize(async () => {
       signal.throwIfAborted();
+      if (this.session?.version === asset.version)
+        throw Error("Для восстановления файлов остановите Zapret");
       await this.platform.install(asset.version, file.body);
       this.state.installed = asset.version;
+      this.state.rust = await this.platform.inspect?.(asset.version);
     });
   }
   private batchControl?: AbortController;
@@ -194,6 +299,8 @@ export class ZapretService {
     savedFilters = defaultZapretFilters,
   ) {
     this.requireSupported();
+    if (this.state.engine === "rust" && !("ttl" in savedFilters))
+      savedFilters = defaultRustSettings;
     if (
       !Array.isArray(input) ||
       !input.length ||
@@ -237,14 +344,15 @@ export class ZapretService {
           if (!this.session?.runtime.alive)
             throw Error("Процесс стратегии завершился");
           if (!control.signal.aborted)
-            batch.rows.push({ strategy: batch.current, results, error: "" });
+            batch.rows.push({ strategy: id, results, error: "" });
         } catch (e) {
           if (!control.signal.aborted)
             batch.rows.push({
-              strategy: batch.current,
+              strategy: id,
               results: [],
               error: scrub(errorMessage(e)),
             });
+          if (e instanceof NetworkError && e.code === "cancelled") break;
         } finally {
           try {
             await this.routes("off");
@@ -400,7 +508,11 @@ export class ZapretService {
           throw Error(
             session.runtime.exitDetail || "Zapret завершился при запуске",
           );
-        this.record("WinDivert сообщил о начале захвата");
+        this.record(
+          this.state.engine === "rust" && process.platform === "linux"
+            ? "NFQUEUE подключена, правила захвата применены"
+            : "WinDivert сообщил о начале захвата",
+        );
         this.state.running = version;
         this.state.mode = mode;
         if (version !== versions[0])
@@ -411,6 +523,7 @@ export class ZapretService {
         this.record(errorMessage(e));
         last = e;
         await this.stop();
+        if (e instanceof NetworkError && e.code === "cancelled") break;
       }
     }
     throw last;
@@ -422,6 +535,8 @@ export class ZapretService {
     filters = defaultZapretFilters,
   ) {
     this.requireSupported();
+    if (this.state.engine === "rust" && !("ttl" in filters))
+      filters = defaultRustSettings;
     const previous = this.session;
     if (
       (!previous && mode === "off" && !this.state.error) ||
@@ -439,6 +554,7 @@ export class ZapretService {
     this.state.error = "";
     try {
       const versions = mode === "off" ? [] : await this.platform.list();
+      if (mode !== "off") this.state.installed = versions[0] ?? null;
       if (previous || mode === "off") await this.routes("off");
       await this.stop();
       if (mode !== "off") {

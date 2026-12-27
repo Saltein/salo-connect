@@ -20,7 +20,15 @@ export function ConnectionPage({
     <div className={s.dashboard}>
       <div className={s["dashboard-side"]}>
         <ConnectionPanel data={data} setTab={setTab} />
-        <ZapretPanel data={data} />
+        <ZapretPanel
+          data={data}
+          onSettings={() => {
+            setTab("settings");
+            requestAnimationFrame(() =>
+              document.getElementById("zapret-settings")?.scrollIntoView({ block: "center" }),
+            );
+          }}
+        />
         <Subscription data={preview} showDemoButton={showDemoButton} />
       </div>
       <div className={s["dashboard-side"] + " " + s.servers}>

@@ -3,6 +3,10 @@ import { useCommands } from "@/entities/client";
 import {
   strategies,
   strategyLabel,
+  defaultRustSettings,
+  readRustSettings,
+  rustBlobs,
+  type RustSettings,
   defaultZapretFilters,
   readZapretFilters,
   type ZapretFilters,
@@ -12,40 +16,42 @@ import controls from "@/shared/styles/controls.module.scss";
 
 export function ZapretFilterSettings({
   saved,
+  interfaces,
   disabled,
 }: {
-  saved: ZapretFilters;
+  saved: ZapretFilters | RustSettings;
+  interfaces?: string[];
   disabled: boolean;
 }) {
   const { act } = useCommands();
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState("");
-  const dirty = (Object.keys(draft) as (keyof ZapretFilters)[]).some(
-    (k) => draft[k] !== saved[k],
+  const dirty = Object.entries(draft).some(
+    ([k, v]) => v !== saved[k as keyof typeof saved],
   );
-  function change<K extends keyof ZapretFilters>(
+  const rust = "ttl" in draft;
+  function change<K extends keyof RustSettings>(
     key: K,
-    value: ZapretFilters[K],
+    value: RustSettings[K],
   ) {
     setError("");
     setDraft((old) => ({ ...old, [key]: value }));
   }
   async function apply() {
-    let candidate: ZapretFilters;
+    let save: () => Promise<void>;
     try {
-      candidate = readZapretFilters(draft);
+      if (rust) {
+        const settings = readRustSettings(draft);
+        save = () => window.vpn.setZapretRustSettings(settings);
+      } else {
+        const filters = readZapretFilters(draft);
+        save = () => window.vpn.setZapretFilters(filters);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Проверьте параметры");
       return;
     }
-    await act(
-      "zapret-filters",
-      async () => {
-        await window.vpn.setZapretFilters(candidate);
-        setDraft(candidate);
-      },
-      "Настройки Zapret сохранены",
-    );
+    await act("zapret-filters", save, "Настройки Zapret сохранены");
   }
   return (
     <fieldset disabled={disabled}>
@@ -73,10 +79,24 @@ export function ZapretFilterSettings({
           }
         >
           <option value="none">Выключен</option>
-          <option value="loaded">Список IP из релиза Flowseal</option>
+          <option value="loaded">
+            {rust && draft.customIps ? "Свой список IP" : "Список IP из релиза"}
+          </option>
           <option value="any">Все IP-адреса</option>
         </select>
       </label>
+      {rust && draft.ipset === "loaded" && (
+        <label>
+          Свои IP или подсети
+          <textarea
+            maxLength={4096}
+            rows={2}
+            placeholder="Пусто — список из релиза"
+            value={draft.customIps}
+            onChange={(e) => change("customIps", e.target.value)}
+          />
+        </label>
+      )}
       <label>
         Game Filter
         <select
@@ -142,6 +162,73 @@ export function ZapretFilterSettings({
           ))}
         </select>
       </label>
+      {rust && (
+        <>
+          <label>
+            Нижняя граница TTL
+            <select
+              value={draft.ttl ?? ""}
+              onChange={(e) =>
+                change("ttl", e.target.value ? Number(e.target.value) : null)
+              }
+            >
+              <option value="">Из стратегии</option>
+              {Array.from({ length: 18 }, (_, i) => (
+                <option key={i}>{i + 3}</option>
+              ))}
+            </select>
+          </label>
+          {(["fakeDiscord", "fakeGame"] as const).map((field) => (
+            <label key={field}>
+              {field === "fakeDiscord"
+                ? "Фейк-пакет Discord UDP"
+                : "Фейк-пакет Game Filter UDP"}
+              <select
+                value={draft[field]}
+                onChange={(e) => change(field, e.target.value)}
+              >
+                {Object.keys(rustBlobs).map((file) => (
+                  <option key={file}>{file}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {interfaces && (
+            <>
+              <label>
+                Сетевой интерфейс
+                <select
+                  value={draft.interfaceName}
+                  onChange={(e) => change("interfaceName", e.target.value)}
+                >
+                  <option value="any">Все, кроме lo, tun* и salo*</option>
+                  {draft.interfaceName !== "any" &&
+                    !interfaces.includes(draft.interfaceName) && (
+                      <option value={draft.interfaceName}>
+                        {draft.interfaceName} (недоступен)
+                      </option>
+                    )}
+                  {interfaces.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Фаервол
+                <select
+                  value={draft.backend}
+                  onChange={(e) =>
+                    change("backend", e.target.value as RustSettings["backend"])
+                  }
+                >
+                  <option>nftables</option>
+                  <option>iptables</option>
+                </select>
+              </label>
+            </>
+          )}
+        </>
+      )}
       <small>
         Маршрут игр задаётся в VPN-профиле. Game Filter обрабатывает их прямые
         соединения. YouTube WS применяется в режимах с YouTube.
@@ -153,7 +240,7 @@ export function ZapretFilterSettings({
         </Button>
         <Button
           onClick={() => {
-            setDraft(defaultZapretFilters);
+            setDraft(rust ? defaultRustSettings : defaultZapretFilters);
             setError("");
           }}
         >

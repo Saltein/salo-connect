@@ -154,7 +154,7 @@ export class SingBoxAdapter implements CoreAdapter {
         secret,
         tun,
         corePath: bin,
-        zapretAvailable: tun && process.platform === "win32" && process.arch === "x64",
+        zapretAvailable: tun && ["linux", "win32"].includes(process.platform) && process.arch === "x64",
         linuxReconnect: tun ? this.reconnect?.nextTun() : undefined,
       });
       for (const resource of config.route.rule_set ?? []) {

@@ -44,6 +44,7 @@ const release = {
 };
 function fixture(
   options: {
+    initialVersions?: string[];
     resources?: () => Promise<boolean>;
     beforeStop?: (filters: ZapretFilters, route: ZapretMode) => void;
     beforeRoute?: (mode: ZapretMode) => void;
@@ -52,7 +53,7 @@ function fixture(
   } = {},
 ) {
   const starts: ZapretFilters[] = [];
-  let versions = ["2.0.9"];
+  let versions = options.initialVersions ?? ["2.0.9"];
   let downloaded = bytes;
   let installs = 0,
     downloads = 0;
@@ -643,4 +644,31 @@ test("failed route restoration stops the unconfirmed helper and reports rollback
   );
   assert.equal(f.route(), "off");
   assert.equal(f.service.state.running, null);
+});
+
+test("startup checks never install an unselected release and manual updates work after notification", async () => {
+  const clean = fixture({ initialVersions: [] });
+  await clean.service.check("auto");
+  assert.deepEqual(clean.count(), [0, 0]);
+  assert.equal(clean.service.state.available, version);
+  assert.equal(clean.service.state.installed, null);
+  await clean.service.check();
+  assert.deepEqual(clean.count(), [1, 1]);
+  assert.equal(clean.service.state.running, null);
+  const manual = fixture();
+  await manual.service.check("notify");
+  assert.deepEqual(manual.count(), [0, 0]);
+  assert.equal(manual.service.state.available, version);
+  await manual.service.check();
+  assert.deepEqual(manual.count(), [1, 1]);
+  const auto = fixture();
+  await auto.configure("youtube", saved);
+  await auto.service.check("auto");
+  assert.deepEqual(auto.count(), [1, 1]);
+  assert.equal(auto.service.state.installed, version);
+  assert.equal(auto.service.state.running, "2.0.9");
+  assert.equal(auto.route(), "youtube");
+  await auto.configure("off", saved);
+  await auto.configure("discord", saved);
+  assert.equal(auto.service.state.running, version);
 });

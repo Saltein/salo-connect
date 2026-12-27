@@ -1,6 +1,6 @@
 import { readZapretFilters } from "../src/shared/api/zapret";
-import { readZapretMode } from "./zapret-routing.cjs";
-import { ZapretService } from "./zapret-service.cjs";
+import { readZapretEngine, readZapretMode, validateRustSettings } from "./zapret-routing.cjs";
+import { ZapretService, zapretPlatform } from "./zapret-service.cjs";
 import { AppInstaller } from "./platform/app-installer.cjs";
 import { AppUpdateService } from "./app-update.cjs";
 import { loginFlag, registerLoginStart } from "./platform/login-start.cjs";
@@ -541,7 +541,7 @@ if (!app.requestSingleInstanceLock()) {
         (mode) => core.setZapretMode(mode),
         mutate,
         publish,
-        undefined,
+        zapretPlatform(store.data.zapretEngine),
         () => {
           if (!state.tunnelRunning || !core.probe) return;
           cancelled = true;
@@ -549,24 +549,56 @@ if (!app.requestSingleInstanceLock()) {
         },
       );
       zapret = helper;
-      register("testZapretStrategies", ids => mutate(() => helper.testStrategies(ids,store.data.zapretMode,store.data.zapretFilters)));
+      const currentFilters = () => helper.state.engine === "rust"
+        ? store.data.zapretRustSettings : store.data.zapretFilters;
+      register("setZapretRustSettings", input => {
+        const settings = validateRustSettings(input);
+        return mutate(() => {
+          if (helper.state.engine !== "rust") throw Error("Сначала выберите Zapret-Rust");
+          return helper.configure(
+            helper.state.mode,
+            () => store.save({ ...store.data, zapretRustSettings: settings }),
+            settings,
+          );
+        });
+      });
+      register("testZapretStrategies", ids => mutate(() => helper.testStrategies(ids,store.data.zapretMode,currentFilters())));
       register("cancelZapretTests", async () => helper.cancelBatch());
       register("testZapret", () => helper.test());
       register("setZapretFilters", input => {
         const filters = readZapretFilters(input);
-        return mutate(() => helper.configure(
-          store.data.zapretMode ?? "off",
-          () => store.save({ ...store.data, zapretFilters: filters }),
-          filters,
-        ));
+        return mutate(() => {
+          if (helper.state.engine !== "flowseal") throw Error("Фильтры доступны только для Flowseal");
+          return helper.configure(
+            helper.state.mode,
+            () => store.save({ ...store.data, zapretFilters: filters }),
+            filters,
+          );
+        });
       });
-      register("checkZapret", () => helper.check());
+      register("setZapretOptions", async (input, auto) => {
+        const engine = readZapretEngine(input);
+        if (typeof auto !== "boolean") throw Error("Неверная настройка обновления Zapret");
+        await mutate(async () => {
+          const changed = helper.state.engine !== engine;
+          await helper.select(engine, () => store.save({
+            ...store.data, zapretEngine: engine, zapretAutoUpdate: auto,
+            ...(changed ? { zapretMode: "off" as const } : {}),
+          }));
+          if (changed) void helper.check("notify");
+        });
+      });
+      register("checkZapret", () => {
+        if (loadingError) throw Error(loadingError);
+        return helper.check();
+      });
       register("setZapret", input => {
         const mode = readZapretMode(input);
         return mutate(() => helper.configure(
           mode,
-          () => store.save({ ...store.data, zapretMode: mode }),
-          store.data.zapretFilters,
+          () => store.save({ ...store.data, zapretMode: mode,
+            zapretServices: mode === "off" ? store.data.zapretServices : mode }),
+          currentFilters(),
         ));
       });
       function networkMonitor() {
@@ -1309,14 +1341,13 @@ if (!app.requestSingleInstanceLock()) {
       }, 60 * 60 * 1000);
       schedule();
       if (!loadingError && helper.state.supported) {
-        const check = helper.check();
+        const check = helper.check(store.data.zapretAutoUpdate ? "auto" : "notify");
         const desired = store.data.zapretMode;
         if (desired && desired !== "off") {
-          await check;
-          await mutate(async () => {
-            if (store.data.zapretMode === desired)
-              await helper.configure(desired, async () => {}, store.data.zapretFilters);
-          }).catch(() => {});
+          void check.then(() => mutate(async () => {
+            if (store.data.zapretMode === desired && !helper.state.running)
+              await helper.configure(desired, async () => {}, currentFilters());
+          })).catch(() => {});
         }
       }
       if (

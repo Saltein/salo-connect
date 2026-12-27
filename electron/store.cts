@@ -1,5 +1,5 @@
-import { defaultZapretFilters, readZapretFilters } from "../src/shared/api/zapret";
-import { readZapretMode } from "./zapret-routing.cjs";
+import { defaultRustSettings, defaultZapretFilters, readZapretFilters } from "../src/shared/api/zapret";
+import { readZapretEngine, readZapretMode, validateRustSettings } from "./zapret-routing.cjs";
 import { qualityDefaults } from "../src/shared/api/quality";
 import { readQuality } from "./smart-server-selector.cjs";
 import { legacyProfile, readProfile } from "./profile-routing.cjs";
@@ -34,6 +34,10 @@ export type StoreData = Pick<
   | "interval"
   | "lastUpdate"
   | "zapretMode"
+  | "zapretServices"
+  | "zapretEngine"
+  | "zapretAutoUpdate"
+  | "zapretRustSettings"
   | "zapretFilters"
   | "coreChoice"
   | "xrayPath"
@@ -54,6 +58,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 const defaults: StoreData = {
   zapretMode: "off",
+  zapretEngine: process.platform === "win32" ? "flowseal" : "rust",
+  zapretAutoUpdate: true,
+  zapretServices: "both",
+  zapretRustSettings: defaultRustSettings,
   zapretFilters: defaultZapretFilters,
   quality: qualityDefaults,
   qualityHistory: {},
@@ -128,8 +136,14 @@ export class SettingsService {
       ...privateData,
       qualityHistory: {},
     };
+    d.zapretRustSettings = validateRustSettings(d.zapretRustSettings);
     d.zapretFilters = readZapretFilters(d.zapretFilters);
     d.zapretMode = readZapretMode(d.zapretMode);
+    if (process.platform === "win32" || process.platform === "linux")
+      d.zapretEngine = process.platform === "linux" ? "rust" : readZapretEngine(d.zapretEngine);
+    if (typeof d.zapretAutoUpdate !== "boolean") throw Error("Неверная настройка обновления Zapret");
+    const services = readZapretMode(d.zapretMode === "off" ? d.zapretServices : d.zapretMode);
+    d.zapretServices = services === "off" ? "both" : services;
     if (!("coreChoice" in envelope.settings) && d.corePath)
       d.coreChoice = "sing-box";
     if (

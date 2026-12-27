@@ -1,6 +1,6 @@
 {
   "name": "salo.connect",
-  "version": "1.1.18",
+  "version": "1.1.20",
   "private": true,
   "description": "Independent desktop client for VPN subscriptions",
   "main": ".compiled/electron/main.cjs",
