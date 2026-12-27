@@ -22,17 +22,21 @@
 }
 
 .mode {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--gap-small);
-  padding: 14px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: 3px var(--gap-control);
+  padding: var(--gap-control) var(--gap-section);
   border: 1px solid var(--input-line);
   border-radius: 10px;
   background: var(--field);
   text-align: left;
 }
 
+.mode small {
+  grid-column: 2;
+}
 .mode b {
   font-size: var(--text-control);
 }

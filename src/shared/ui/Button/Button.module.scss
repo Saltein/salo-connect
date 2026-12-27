@@ -5,10 +5,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: var(--gap-small);
   border: 1px solid var(--input-line);
-  border-radius: 9px;
-  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  padding: 4px 10px;
   font-size: var(--text-control);
   font-weight: 600;
   white-space: nowrap;

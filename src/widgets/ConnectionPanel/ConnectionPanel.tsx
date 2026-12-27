@@ -31,45 +31,33 @@ export function ConnectionPanel({
   const uptime = connected
     ? Math.max(0, Math.floor((now - (data.state.startedAt ?? now)) / 1000))
     : 0;
-  const connectionStatus = {
-    disconnected: "Отключено",
-    connected: "Подключено",
+  const connectionTitle = {
+    disconnected: "VPN отключён",
+    connected: "VPN подключён",
     switching: "Переключение…",
     reconnecting: "Восстановление…",
     connecting: "Подключение…",
     disconnecting: "Отключение…",
-    error: "Ошибка",
-  }[phase];
-  const connectionTitle = {
-    disconnected: "VPN отключён",
     error: blockedTraffic
       ? "Трафик временно заблокирован"
       : connected
         ? "Текущий сервер не подтверждён"
-        : "VPN отключён",
-    connected: "VPN подключён",
-    switching: connectionStatus,
-    reconnecting: connectionStatus,
-    connecting: connectionStatus,
-    disconnecting: connectionStatus,
+        : "Ошибка подключения",
   }[phase];
   return (
     <section className={s.hero} aria-labelledby="connection-title">
-      <div
-        className={s.status + " " + (connected ? s.online : "")}
-        role="status"
-      >
-        <span className={s.dot} />
-        {connectionStatus}
-      </div>
-      <div className={s["hero-mark"]} aria-hidden="true">
-        <Icon name="pulse" size={35} />
-      </div>
-      <div>
-        <h1 id="connection-title">{connectionTitle}</h1>
-        <p>
-          {selected ? selected.name : "Добавьте подписку и выберите сервер"}
-        </p>
+      <div className={s.heading}>
+        <div role="status">
+          <h1 id="connection-title">
+            <span
+              className={connected && phase !== "error" ? s.online : s.dot}
+            />
+            {connectionTitle}
+          </h1>
+          <p title={selected?.name}>
+            {selected ? selected.name : "Добавьте подписку и выберите сервер"}
+          </p>
+        </div>
         <Button
           variant="primary"
           className={s.connect}
@@ -103,15 +91,12 @@ export function ConnectionPanel({
                   ? "Отключение…"
                   : "Подключиться"}
         </Button>
-        {!data.coreVersion && (
-          <button
-            className={s["inline-link"] + " " + s["engine-link"]}
-            onClick={() => setTab("settings")}
-          >
-            Настроить VPN-ядро <span aria-hidden="true">→</span>
-          </button>
-        )}
       </div>
+      {!data.coreVersion && (
+        <button className={s["inline-link"]} onClick={() => setTab("settings")}>
+          Настроить VPN-ядро <span aria-hidden="true">→</span>
+        </button>
+      )}
       <QuickProfilePicker key={data.appliedRouting?.id ?? ""} data={data} />
       {(connected || (selected && lastMs != null)) && (
         <dl className={s.metrics}>
@@ -130,7 +115,7 @@ export function ConnectionPanel({
           {connected && (
             <div>
               <dt>Время сессии</dt>
-              <dd className={s["session-time"]}>
+              <dd>
                 {[
                   Math.floor(uptime / 3600),
                   Math.floor(uptime / 60) % 60,
@@ -144,34 +129,34 @@ export function ConnectionPanel({
         </dl>
       )}
       {data.state.serverSwitch && (
-        <dl className={s.metrics}>
-          {(
-            [
-              ["Команда Selector", "commandMs"],
-              ["Подтверждение маршрута", "routeReadyMs"],
-              ["Первый HTTPS-ответ", "firstRequestMs"],
-              ["Исчезло соединений¹", "closedConnections"],
-            ] as const
-          ).map(([label, key]) => {
-            const value = data.state.serverSwitch?.metrics[key];
-            return (
-              <div key={key}>
-                <dt>{label}</dt>
-                <dd>
-                  {value == null
-                    ? "—"
-                    : key === "closedConnections"
-                      ? value
-                      : value.toFixed(1) + " мс"}
-                </dd>
-              </div>
-            );
-          })}
-          <div>
-            <dt>¹ По снимкам Clash API</dt>
-            <dd>Включая обычные завершения</dd>
-          </div>
-        </dl>
+        <details className={s.switchDetails}>
+          <summary>Подробности переключения</summary>
+          <dl className={s.metrics}>
+            {(
+              [
+                ["Команда Selector", "commandMs"],
+                ["Подтверждение маршрута", "routeReadyMs"],
+                ["Первый HTTPS-ответ", "firstRequestMs"],
+                ["Исчезло соединений¹", "closedConnections"],
+              ] as const
+            ).map(([label, key]) => {
+              const value = data.state.serverSwitch?.metrics[key];
+              return (
+                <div key={key}>
+                  <dt>{label}</dt>
+                  <dd>
+                    {value == null
+                      ? "—"
+                      : key === "closedConnections"
+                        ? value
+                        : value.toFixed(1) + " мс"}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+          <small>¹ По снимкам Clash API, включая обычные завершения.</small>
+        </details>
       )}
     </section>
   );

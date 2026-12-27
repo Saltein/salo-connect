@@ -35,8 +35,18 @@
   max-height: 12em;
   overflow-y: auto;
 }
+.settings {
+  margin: 0 0 var(--gap-small);
+  label:has(input[type="checkbox"]) {
+    justify-content: flex-start;
+  }
+  summary {
+    padding-block: 2px;
+    color: var(--teal-ink);
+  }
+}
 .settings[open] {
-  max-height: 45vh;
+  max-height: 38vh;
   overflow-y: auto;
 }
 .history {

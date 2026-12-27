@@ -394,10 +394,42 @@ export class XrayAdapter implements CoreAdapter {
         ) {
           incompatible("Для части профилей требуется отдельный запуск");
         }
+        if (
+          control.switchIds.length &&
+          (await control.selected(signal)) !== options.selectedId
+        )
+          incompatible("Xray не подтвердил начальный сервер");
         return {
           done,
           stop,
           engine: "xray",
+          selector: control.switchIds.length
+            ? {
+                get ids() {
+                  return control.switchIds;
+                },
+                current: (cancel) => control.selected(cancel),
+                select: (id, cancel) => control.select(id, cancel),
+                async verify(id, cancel) {
+                  if (id !== null && !control.switchIds.includes(id))
+                    throw new NetworkError("config", "Неизвестный выход Xray");
+                  const result = await probeXray(
+                    probe,
+                    id ?? "",
+                    cancel,
+                    id === null
+                      ? undefined
+                      : { port: probe.qualityPort, user: qualityUser(id) },
+                  );
+                  cancel.throwIfAborted();
+                  if (result.ms === null)
+                    throw new NetworkError(
+                      "config",
+                      "Нет HTTPS-ответа через выбранный сервер Xray",
+                    );
+                },
+              }
+            : undefined,
           quality: {
             ids,
             run(id, q, speed, signal, delayOnly) {

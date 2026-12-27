@@ -19,6 +19,7 @@ export interface XrayOutbound {
   settings?: Fields;
   streamSettings?: Fields;
 }
+export const currentPool = "system-current";
 export const qualityUser = (id: string) =>
   "q-" + Buffer.from(id).toString("base64url");
 export interface XrayRule extends Fields {
@@ -307,7 +308,7 @@ export function compileXray(
     if (p.nativeXray) {
       const n = nativePolicy(p.nativeXray);
       if (
-        p.id !== chosen.id &&
+        (p.id !== chosen.id || o.switchCandidates?.includes(p.id)) &&
         n.parsed.length === 1 &&
         !n.hasPolicy &&
         !n.dns
@@ -374,6 +375,24 @@ export function compileXray(
   }
   for (const id of probes.keys())
     if (!probe?.ids?.includes(id)) probes.delete(id);
+  // A single-target balancer follows the user's selection. Keep fixed rules,
+  // groups and per-server probes on their own tags, even for the same node.
+  const candidates = new Set(o.switchCandidates);
+  const members = [...probes]
+    .filter(([id, tag]) => candidates.has(id) && tag === "node-" + id)
+    .map(([, tag]) => tag);
+  const switching =
+    !native && members.length > 1 && members[0] === targets.get(chosen.id);
+  if (switching) {
+    balancers.push({
+      tag: currentPool,
+      selector: members,
+      strategy: { type: "random" },
+    });
+  }
+  const current = switching
+    ? { balancerTag: currentPool }
+    : { outboundTag: targets.get(chosen.id) };
   function action(a: RoutingAction, owner: string) {
     if (a.type === "group" || a.type === "auto") {
       const selector = a.ids.map((id) => targets.get(id)!);
@@ -387,21 +406,16 @@ export function compileXray(
       if (a.type === "auto") selector.forEach((id) => observed.add(id));
       return { balancerTag: tag };
     }
-    return {
-      outboundTag:
-        a.type === "current"
-          ? targets.get(chosen!.id)
-          : a.type === "server"
-            ? targets.get(a.id)
-            : a.type,
-    };
+    if (a.type === "current") return current;
+    return { outboundTag: a.type === "server" ? targets.get(a.id) : a.type };
   }
   // An explicit DNS upstream avoids a dependency on the system resolver being redirected.
   rules.push({
     ruleTag: "system-resolver",
     inboundTag: ["dns-client"],
-    outboundTag:
-      !o.routing && o.mode === "include" ? "direct" : targets.get(chosen.id),
+    ...(!o.routing && o.mode === "include"
+      ? { outboundTag: "direct" }
+      : current),
   });
   if (native?.hasPolicy) {
     rules.push(...native.rules);
@@ -470,7 +484,7 @@ export function compileXray(
         inboundTag: ["probe"],
         domain: ["full:" + probeHost],
         port: 443,
-        outboundTag: fixed,
+        ...(switching ? current : { outboundTag: fixed }),
       },
       {
         ruleTag: "system-probe-deny",
@@ -571,7 +585,7 @@ export function compileXray(
               port: probe.qualityPort,
               listen: "127.0.0.1",
               settings: {
-                accounts: [...probes.keys()].map((id) => ({
+                accounts: [...probes.keys()].sort().map((id) => ({
                   user: qualityUser(id),
                   pass: probe.secret,
                 })),
@@ -647,7 +661,7 @@ export function runtimeRouting(config: XrayConfig) {
   return {
     ...config.routing,
     balancers: config.routing.balancers.map((b) =>
-      b.tag.startsWith("manual-")
+      b.tag === currentPool || b.tag.startsWith("manual-")
         ? { ...b, selector: b.selector.slice(0, 1) }
         : b,
     ),

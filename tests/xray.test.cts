@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { CoreManager, type ConnectionConfig } from "../electron/core.cjs";
 import { CoreRegistry } from "../electron/core-registry.cjs";
 import { type CoreAdapter, OperationQueue } from "../electron/core-adapter.cjs";
-import { compileXray } from "../electron/xray-config.cjs";
+import {
+  compileXray,
+  currentPool,
+  runtimeRouting,
+} from "../electron/xray-config.cjs";
 import {
   parseSubscription,
   parseUri,
@@ -339,4 +343,71 @@ test("draft previews work offline with unused native nodes and redact provider c
   );
   assert.equal(xr.outbounds[0].tag, "provider-remote");
   assert(!JSON.stringify(xr).includes("PRIVATE_MARKER"));
+});
+
+test("only current routes follow Xray selection and compound policies stay isolated", () => {
+  const second = parseUri("trojan://synthetic@127.0.0.2:23456");
+  const compound = parseSubscription(JSON.stringify(native)).profiles[0];
+  const single = parseSubscription(
+    JSON.stringify({ outbounds: [native.outbounds[0]] }),
+  ).profiles[0];
+  const profiles = [proxy, second, compound, single];
+  const switchCandidates = profiles.map((p) => p.id);
+  const probe = {
+    port: 11000,
+    qualityPort: 11001,
+    ids: switchCandidates,
+    secret: "test",
+  };
+  const routing = legacyProfile({}, false);
+  routing.rules[0].action = { type: "server", id: proxy.id };
+  const base = { profiles, selectedId: proxy.id, switchCandidates };
+  const cfg = compileXray(
+    { ...base, routing },
+    "/s",
+    true,
+    "linux",
+    undefined,
+    probe,
+  );
+  const rule = (tag: string) =>
+    cfg.routing.rules.find((r) => r.ruleTag === tag)!;
+  for (const tag of ["system-probe", "system-resolver", "fallback"])
+    assert.equal(rule(tag).balancerTag, currentPool);
+  assert.equal(rule("rule-old-0-0").outboundTag, "node-" + proxy.id);
+  assert.equal(rule("quality-" + second.id).outboundTag, "node-" + second.id);
+  assert.deepEqual(
+    cfg.routing.balancers[0].selector,
+    [proxy, second, single].map((p) => "node-" + p.id),
+  );
+  assert.deepEqual(runtimeRouting(cfg).balancers[0].selector, [
+    "node-" + proxy.id,
+  ]);
+  for (const selectedId of [compound.id, single.id]) {
+    const next = compileXray(
+      { ...base, selectedId },
+      "/s",
+      true,
+      "win32",
+      undefined,
+      probe,
+    );
+    assert.equal(
+      next.routing.balancers.some((b) => b.tag === currentPool),
+      selectedId === single.id,
+    );
+  }
+  const include = compileXray(
+    { ...base, mode: "include", destinations: ["example.org"] },
+    "/s",
+    true,
+    "linux",
+    undefined,
+    probe,
+  );
+  assert.equal(
+    include.routing.rules.find((r) => r.ruleTag === "system-resolver")
+      ?.outboundTag,
+    "direct",
+  );
 });

@@ -21,8 +21,10 @@
   place-items: center;
   flex-shrink: 0;
   border-radius: 10px;
-  background: var(--teal);
-  color: var(--teal-ink);
+  width: 26px;
+  height: 26px;
+  background: var(--pink);
+  color: var(--pink-ink);
 }
 
 .subscription-title {
@@ -31,62 +33,54 @@
   gap: var(--gap-control);
 }
 
-.subscription-icon {
-  width: 34px;
-  height: 34px;
-  background: var(--pink);
-  color: var(--pink-ink);
-}
-
 .sub-meta,
-.quota {
+.info-block {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
+  gap: 2px var(--gap-control);
   color: var(--muted);
   font-size: var(--text-small);
 }
 
-.sub-meta {
+.sub-meta,
+.manual,
+.source {
   margin-top: var(--gap-control);
 }
-
-.quota {
-  border-top: 1px solid var(--line);
-  margin-top: 12px;
-  padding-top: 12px;
-}
-.manual {
-  display: flex;
-  flex-direction: column;
-  margin-top: 14px;
+.manual,
+.source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-small);
 }
 .manual button {
-  margin-top: 8px;
-}
-.manual span {
-  margin-left: 16px;
-}
-.ir-button {
-  height: 24px;
+  justify-self: end;
 }
 
-.info-block {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-
-  & span {
-    font-size: var(--text-small);
-  }
+.source {
+  border-top: 1px solid var(--line);
+  padding-top: var(--gap-control);
+  gap: 3px;
+  overflow-wrap: anywhere;
 }
-
-.divider {
-  height: 1px;
-  background-color: var(--line);
-  margin-top: var(--gap-control);
+.source details {
+  margin: 0;
+}
+.source .input-row {
+  margin-top: 3px;
+}
+.source button {
+  min-height: 28px;
+  padding: 3px 8px;
+}
+.info-block strong {
+  color: var(--ink);
+  font-size: var(--text-control);
+}
+.info-block:empty {
+  display: none;
 }
 
 @media (max-width: 520px) {

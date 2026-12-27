@@ -17,6 +17,7 @@ interface Props {
   onFavorite(): void;
   selected: boolean;
   canSelect: boolean;
+  reconnect?: boolean;
   canProbe: boolean;
   onSelect(id: string): void;
   onProbe(id: string): void;
@@ -33,6 +34,7 @@ export function ServerRow({
   probing,
   selected,
   canSelect,
+  reconnect,
   canProbe,
   onSelect,
   onProbe,
@@ -48,6 +50,7 @@ export function ServerRow({
           : "—";
   const latencyStyle = ms == null ? "" : ms < 180 ? s.good : s.slow;
   const endpoint =
+    (reconnect ? "Нужно переподключение · " : "") +
     profile.type.toUpperCase() +
     (profile.server ? " · " + profile.server + ":" + profile.port : "");
   return (
@@ -56,13 +59,12 @@ export function ServerRow({
         <button
           className={s.selectButton}
           disabled={!canSelect}
+          title={`${profile.name} · ${endpoint}`}
           aria-label={`${profile.name} · ${endpoint}`}
           aria-pressed={selected}
           onClick={() => onSelect(profile.id)}
         />
-        <span className={s["server-icon"]}>
-          <Icon name="globe" />
-        </span>
+        <span className={s.radio} aria-hidden="true" />
         <span className={s["server-name"]}>
           <b aria-hidden="true">{profile.name}</b>
           <span className={s.details}>
@@ -91,7 +93,6 @@ export function ServerRow({
             )}
           </span>
         </span>
-        <span className={s.radio} aria-hidden="true" />
       </div>
       <button
         className={s["icon-btn"]}

@@ -1,3 +1,4 @@
+import { manualTestProfiles } from "./routing-fixtures.cjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -16,7 +17,7 @@ import { ConfigCompiler } from "../electron/config.cjs";
 import { parseUri } from "../electron/subscription.cjs";
 import { readProfile } from "../electron/profile-routing.cjs";
 import {
-  manualTestProfiles,
+  blankProfile,
   presets,
   type Field,
   type RoutingRule,
@@ -93,7 +94,7 @@ test("installed sing-box accepts all templates, matchers and outbound types", as
     action: { type: "group", ids: [b.id, a.id] },
   });
   const custom = readProfile({
-    ...presets[5],
+    ...blankProfile,
     rules,
     fallback: { type: "auto", ids: [a.id, b.id] },
   });
@@ -108,7 +109,7 @@ test("installed sing-box accepts all templates, matchers and outbound types", as
         zapretAvailable: platform === "win32",
         selectedId: a.id,
         profiles: [a, b],
-        ruleSetFiles: { [id]: dataset },
+        ruleSetFiles: { [id]: dataset, "geosite:category-ru": dataset },
         corePath: binary,
         routing: readProfile(profile),
         controller: "127.0.0.1:19999",
@@ -192,7 +193,7 @@ test("real core routes ordered matches, rejects unmatched traffic and intercepts
     apiPort = await freePort();
   const controller = "127.0.0.1:" + apiPort;
   const routing = readProfile({
-    ...presets[5],
+    ...blankProfile,
     rules: [
       {
         id: "both",

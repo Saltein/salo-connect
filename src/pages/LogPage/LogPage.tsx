@@ -9,11 +9,9 @@ export function LogPage() {
   const dispatch = useDispatch();
 
   return (
-    <Panel>
+    <Panel className={s.panel}>
       <div className={s["section-title"]}>
-        <div>
-          <h2>Журнал ядра</h2>
-        </div>
+        <h2>Журнал ядра</h2>
         <Button
           variant="secondary"
           onClick={() => dispatch(session.actions.clearLogs())}

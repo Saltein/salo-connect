@@ -11,7 +11,7 @@ import {
 } from "../electron/rule-set-catalog.cjs";
 import { RuleSetManager, cachePath } from "../electron/rule-set-manager.cjs";
 import { readProfile, compilePolicy } from "../electron/profile-routing.cjs";
-import { presets, type SetResource } from "../src/shared/api/routing";
+import { blankProfile, type SetResource } from "../src/shared/api/routing";
 
 const revision = "1".repeat(40),
   published = "2026-01-01T00:00:00Z";
@@ -35,7 +35,7 @@ const tree = {
 };
 function profile(id: string) {
   return readProfile({
-    ...presets[5],
+    ...blankProfile,
     rules: [
       {
         id: "1",

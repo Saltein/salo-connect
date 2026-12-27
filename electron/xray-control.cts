@@ -7,7 +7,11 @@ import {
   type CoreSample,
 } from "./monitor-sources.cjs";
 import { isDeepStrictEqual as equal } from "node:util";
-import { runtimeRouting, type XrayConfig } from "./xray-config.cjs";
+import {
+  currentPool,
+  runtimeRouting,
+  type XrayConfig,
+} from "./xray-config.cjs";
 import { NetworkError } from "./errors";
 import type { XrayStatus } from "../src/shared/api/contracts";
 
@@ -54,9 +58,42 @@ export class XrayControl {
       "rules",
     ).map((r) => String(r.ruleTag));
   }
+  private get selection() {
+    return this.current.routing.balancers.find((b) => b.tag === currentPool);
+  }
+  get switchIds() {
+    return (
+      this.selection?.selector.map((tag) => tag.slice("node-".length)) ?? []
+    );
+  }
+  async select(id: string, signal: AbortSignal) {
+    if (!this.switchIds.includes(id))
+      throw new NetworkError(
+        "config",
+        "Сервер недоступен в текущей сессии Xray",
+      );
+    await this.call("bo", ["-b", currentPool, "node-" + id], undefined, signal);
+  }
+  async selected(signal: AbortSignal) {
+    const pool = this.selection;
+    const { balancer } = responseObject(
+      await this.call("bi", ["-json", currentPool], undefined, signal),
+    );
+    const defaults = balancer?.principleTarget?.tag;
+    const tag =
+      balancer?.override?.target ??
+      (Array.isArray(defaults) && defaults.length === 1 ? defaults[0] : null);
+    if (!pool || typeof tag !== "string" || !pool.selector.includes(tag))
+      throw new NetworkError("config", "Xray не подтвердил выбранный выход");
+    // adrules replaces balancers too. Make the confirmed target the sole
+    // runtime default for the next table swap, including Zapret and undo.
+    pool.selector = [tag, ...pool.selector.filter((member) => member !== tag)];
+    return tag.slice("node-".length);
+  }
   private async pools() {
     const pools: XrayStatus["pools"] = [];
     for (const b of this.current.routing.balancers) {
+      if (b.tag === currentPool) continue;
       const response = responseObject(await this.call("bi", ["-json", b.tag]));
       const members = this.current.outbounds
         .filter((o) => b.selector.some((s) => o.tag.startsWith(s)))
@@ -152,6 +189,7 @@ export class XrayControl {
     const b = this.current.routing.balancers.find((b) => b.tag === pool);
     if (
       !b ||
+      pool === currentPool ||
       (target !== null &&
         !this.current.outbounds.some(
           (o) =>
@@ -168,11 +206,18 @@ export class XrayControl {
   // The core builds the complete ordered rule table before atomically swapping
   // it. Add dependencies first and retire old handlers only after that swap.
   async setZapretMode(mode: ZapretMode, signal: AbortSignal) {
-    if (!(await this.apply(this.current, signal, mode))) throw Error("Xray не применил маршруты Zapret");
+    if (!(await this.apply(this.current, signal, mode)))
+      throw Error("Xray не применил маршруты Zapret");
     this.zapretMode = mode;
   }
   async apply(next: XrayConfig, signal: AbortSignal, mode = this.zapretMode) {
-    next = { ...next, routing: { ...next.routing, rules: xrayZapretRules(next.routing.rules, mode) } };
+    next = {
+      ...next,
+      routing: {
+        ...next.routing,
+        rules: xrayZapretRules(next.routing.rules, mode),
+      },
+    };
     const previous = this.current;
     const fixed = ({ routing, outbounds: _o, ...base }: XrayConfig) => ({
       ...base,

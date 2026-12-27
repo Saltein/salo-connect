@@ -1,8 +1,5 @@
 import { FolderBar } from "./FolderBar";
-import {
-  folderMembers,
-  qualityDefaults,
-} from "@/shared/api/quality";
+import { folderMembers, qualityDefaults } from "@/shared/api/quality";
 import { QualitySettings } from "@/features/ServerQuality/QualitySettings";
 import { QualityHistory } from "@/features/ServerQuality/QualityHistory";
 import { isConnectionActive } from "@/entities/client";
@@ -40,11 +37,17 @@ export function ServerList({ data }: { data: Snapshot }) {
     isConnectionActive(data.state.phase) ||
     !!busy;
   const { serverSwitch } = data.state;
+  const targetName = serverSwitch
+    ? data.profiles.find((p) => p.id === serverSwitch.targetId)?.name
+    : undefined;
   const { act } = useCommands();
   const dispatch = useDispatch();
   const [query, setQuery] = useState(""),
     [sort, setSort] = useState("original");
   const [switchMode, setSwitchMode] = useState<SwitchMode>("preserve");
+  const xray = data.state.engine === "xray";
+  const canForce = !xray || !!data.state.guardedReconnect;
+  const mode = !canForce && switchMode === "force" ? "preserve" : switchMode;
   const canSwitch =
     (running || !!data.state.trafficBlocked) &&
     (!busy || busy === "select") &&
@@ -89,40 +92,14 @@ export function ServerList({ data }: { data: Snapshot }) {
   }
   return (
     <Panel className={s.panel}>
-      <div className={s["section-title"]}>
-        <h2>Серверы</h2>
-        {busy === "ping" || data.probing ? (
-          <Button
-            className={s["pingButton"]}
-            variant="secondary"
-            onClick={() =>
-              window.vpn
-                .cancelPing()
-                .catch((e) =>
-                  dispatch(
-                    session.actions.notice({ type: "error", text: String(e) }),
-                  ),
-                )
-            }
-          >
-            Отменить проверку
-          </Button>
-        ) : (
-          <Button
-            className={s["pingButton"]}
-            variant="secondary"
-            disabled={!testIds.length}
-            onClick={() => ping()}
-          >
-            <Icon name="pulse" />
-            {scope || query ? "Проверить список" : "Проверить все"}
-          </Button>
-        )}
-      </div>
-      <div className={s.filters}>
+      <div className={s.toolbar}>
+        <h2>
+          Серверы <span>{visible.length}</span>
+        </h2>
         <div className={s.search}>
           <Icon name="search" size={16} />
           <input
+            type="search"
             aria-label="Поиск сервера"
             placeholder="Поиск сервера"
             value={query}
@@ -138,6 +115,33 @@ export function ServerList({ data }: { data: Snapshot }) {
           <option value="ping">По задержке</option>
           <option value="name">По названию</option>
         </select>
+        {busy === "ping" || data.probing ? (
+          <Button
+            className={s.pingButton}
+            variant="secondary"
+            onClick={() =>
+              window.vpn
+                .cancelPing()
+                .catch((e) =>
+                  dispatch(
+                    session.actions.notice({ type: "error", text: String(e) }),
+                  ),
+                )
+            }
+          >
+            Отменить проверку
+          </Button>
+        ) : (
+          <Button
+            className={s.pingButton}
+            variant="secondary"
+            disabled={!testIds.length}
+            onClick={() => ping()}
+          >
+            <Icon name="pulse" />
+            {scope || query ? "Проверить список" : "Проверить все"}
+          </Button>
+        )}
       </div>
       <FolderBar
         q={q}
@@ -154,7 +158,7 @@ export function ServerList({ data }: { data: Snapshot }) {
           <label htmlFor="server-switch-mode">Смена сервера</label>
           <select
             id="server-switch-mode"
-            value={switchMode}
+            value={mode}
             onChange={(e) => setSwitchMode(e.target.value as SwitchMode)}
           >
             <option value="preserve">
@@ -163,21 +167,24 @@ export function ServerList({ data }: { data: Snapshot }) {
             <option value="new-connections">
               Сразу переключить новые соединения
             </option>
-            <option value="force">
-              Закрыть прежние соединения после проверки
-            </option>
+            {canForce && (
+              <option value="force">
+                {xray
+                  ? "Переподключиться и закрыть соединения"
+                  : "Закрыть прежние соединения после проверки"}
+              </option>
+            )}
           </select>
         </div>
       )}
       {serverSwitch && (
-        <div className={s.hint} role="status">
-          {data.profiles.find((p) => p.id === serverSwitch.targetId)?.name}
-          {" · "}
+        <div className={s.switchStatus} role="status">
+          {targetName && <span title={targetName}>{targetName}</span>}
           {
             {
               queued: "В очереди",
               checking: "Подготовка переключения",
-              selecting: "Выполняется команда Selector",
+              selecting: "Выбирается новый выход",
               restarting: "Защищённое переподключение",
               verifying: "Проверяется HTTPS через новый маршрут",
               closing: "Закрываются прежние соединения",
@@ -210,6 +217,13 @@ export function ServerList({ data }: { data: Snapshot }) {
                     }),
                   )
                 }
+                reconnect={
+                  running &&
+                  xray &&
+                  profile.id !== data.selectedId &&
+                  (mode === "force" ||
+                    !data.state.switchableIds?.includes(profile.id))
+                }
                 profile={profile}
                 folders={
                   !scope && data.showFolderTags !== false
@@ -219,7 +233,8 @@ export function ServerList({ data }: { data: Snapshot }) {
                 selected={profile.id === data.selectedId}
                 result={pings[profile.id]}
                 probing={
-                  !!data.testingIds?.includes(profile.id) && !previews[profile.id]
+                  !!data.testingIds?.includes(profile.id) &&
+                  !previews[profile.id]
                 }
                 canSelect={
                   !profile.sourceId?.startsWith("demo:") &&
@@ -233,7 +248,7 @@ export function ServerList({ data }: { data: Snapshot }) {
                   !profile.sourceId?.startsWith("demo:") && canTest(profile.id)
                 }
                 onSelect={(id) =>
-                  act("select", () => window.vpn.select(id, switchMode))
+                  act("select", () => window.vpn.select(id, mode))
                 }
                 onFolder={() =>
                   setPicker(picker === profile.id ? "" : profile.id)
@@ -286,14 +301,16 @@ export function ServerList({ data }: { data: Snapshot }) {
                   rows={data.qualityHistory?.[profile.id] ?? []}
                 />
               )}
-              {q.delayMethod === "real" && q.downloadUrl && !profile.sourceId?.startsWith("demo:") && (
-                <Button
-                  disabled={!canTest(profile.id)}
-                  onClick={() => ping(profile.id, true)}
-                >
-                  Тест загрузки · до 1 МиБ
-                </Button>
-              )}
+              {q.delayMethod === "real" &&
+                q.downloadUrl &&
+                !profile.sourceId?.startsWith("demo:") && (
+                  <Button
+                    disabled={!canTest(profile.id)}
+                    onClick={() => ping(profile.id, true)}
+                  >
+                    Тест загрузки · до 1 МиБ
+                  </Button>
+                )}
             </div>
           ))
         ) : (
@@ -312,12 +329,23 @@ export function ServerList({ data }: { data: Snapshot }) {
       </div>
       <div className={s.hint}>
         {q.delayMethod === "tcp"
-          ? "TCP ping — время подключения к порту сервера после DNS. Для проверки отключите VPN."
-          : "Real delay — время до заголовков HTTPS GET через выход сервера. При активном VPN доступны выходы работающей сессии."}
-        {running && " TCP-сессия может завершиться при смене выходного IP."}
+          ? "TCP ping измеряет подключение к порту после DNS. Для проверки отключите VPN."
+          : "Real delay измеряет время до заголовков HTTPS через сервер."}
+        {running &&
+          q.delayMethod === "real" &&
+          " Доступны выходы текущей сессии."}
+        {running &&
+          xray &&
+          !!data.state.switchableIds?.length &&
+          " При смене без переподключения новые соединения идут через выбранный сервер, открытые остаются на прежнем."}
+        {running &&
+          !xray &&
+          " TCP-сессия может завершиться при смене выходного IP."}
         {running &&
           data.state.guardedReconnect &&
-          " Сервер вне текущего Selector требует защищённого перезапуска и закрытия соединений."}
+          (xray
+            ? " При переподключении прежние соединения закрываются."
+            : " Сервер вне текущего Selector требует защищённого перезапуска и закрытия соединений.")}
       </div>
     </Panel>
   );

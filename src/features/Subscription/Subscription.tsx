@@ -50,13 +50,13 @@ export function Subscription({
           </span>
           Подписки
         </h2>
-        <span className={s.muted}>Всего серверов: {data.profiles.length}</span>
+        <span className={s.muted}>Источников: {data.subscriptions.length}</span>
       </div>
       <div className={s["input-row"]}>
         <input
           aria-label="Ссылка подписки"
           type={editUrl ? "text" : "password"}
-          placeholder="https://… ссылка подписки"
+          placeholder="Ссылка подписки"
           value={url}
           onFocus={() => setEditUrl(true)}
           onChange={(e) => setUrl(e.target.value)}
@@ -64,12 +64,13 @@ export function Subscription({
         />
         <Button
           variant="secondary"
+          aria-label={data.updating ? "Обновление…" : "Добавить подписку"}
           disabled={blocked || data.updating || !url.trim()}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => refresh(url)}
         >
           <Icon name={data.updating ? "refresh" : "plus"} />
-          {data.updating ? "Обновление…" : "Добавить подписку"}
+          {data.updating ? "Обновление…" : "Добавить"}
         </Button>
       </div>
       <div className={s["sub-meta"]}>
@@ -85,7 +86,7 @@ export function Subscription({
             )
           }
         >
-          Импорт AmneziaWG (.conf)
+          AmneziaWG (.conf)
         </Button>
         {showDemoButton && (
           <Button
@@ -98,6 +99,7 @@ export function Subscription({
           </Button>
         )}
         <button
+          aria-expanded={showManual}
           className={s["inline-link"]}
           onClick={() => setShowManual(!showManual)}
         >
@@ -134,12 +136,12 @@ export function Subscription({
         </div>
       )}
       {data.subscriptions.map((source, index) => (
-        <div key={source.id} className={s.manual}>
+        <div key={source.id} className={s.source}>
           <div className={s["info-block"]}>
             <strong>
               {index + 1}. {new URL(source.url).hostname}
             </strong>
-            <span>Обновлено: {formatDate(source.lastUpdate)}</span>
+            <span>Обновлено {formatDate(source.lastUpdate)}</span>
           </div>
           <div className={s["info-block"]}>
             {source.info.total ? (
@@ -164,7 +166,6 @@ export function Subscription({
           )}
           <div className={s["input-row"]}>
             <Button
-              className={s["ir-button"]}
               disabled={
                 source.id.startsWith("demo:") || blocked || data.updating
               }
@@ -173,7 +174,6 @@ export function Subscription({
               Обновить
             </Button>
             <Button
-              className={s["ir-button"]}
               disabled={blocked || data.updating}
               onClick={() =>
                 source.id.startsWith("demo:")
@@ -186,11 +186,6 @@ export function Subscription({
               Удалить подписку
             </Button>
           </div>
-          {data.subscriptions?.at(-1)?.id !== source.id ? (
-            <div className={s["divider"]}></div>
-          ) : (
-            <></>
-          )}
         </div>
       ))}
     </Panel>

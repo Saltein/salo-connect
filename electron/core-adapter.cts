@@ -37,11 +37,11 @@ export interface CoreSession {
     current(signal: AbortSignal): Promise<string>;
     select(id: string, signal: AbortSignal): Promise<void>;
     verify(id: string | null, signal: AbortSignal): Promise<void>;
-    connections(
+    connections?(
       signal: AbortSignal,
       exceptServerId?: string,
     ): Promise<Set<string>>;
-    closeConnections(ids: Set<string>, signal: AbortSignal): Promise<void>;
+    closeConnections?(ids: Set<string>, signal: AbortSignal): Promise<void>;
   };
 }
 

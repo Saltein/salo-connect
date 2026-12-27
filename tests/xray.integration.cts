@@ -1,10 +1,16 @@
+import { presets } from "../src/shared/api/routing";
+import { freePort } from "../electron/net.cjs";
 import { XrayControl } from "../electron/xray-control.cjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { XrayAdapter } from "../electron/xray-adapter.cjs";
 import { parseUri, parseSubscription } from "../electron/subscription.cjs";
 import { legacyProfile } from "../electron/profile-routing.cjs";
-import { compileXray } from "../electron/xray-config.cjs";
+import {
+  compileXray,
+  currentPool,
+  runtimeRouting,
+} from "../electron/xray-config.cjs";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
@@ -12,7 +18,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 const bin = process.env.XRAY_BIN ?? "xray";
 const signal = new AbortController().signal;
@@ -31,6 +37,8 @@ test("official Xray validates TUN, DAT categories and rejects missing GeoSite", 
   };
   const o = { selectedId: p.id, profiles: [p], routing };
   await adapter.check(bin, o, signal);
+  for (const profile of presets)
+    await adapter.check(bin, { ...o, routing: profile }, signal);
   routing.rules[0].condition = {
     field: "geoSite",
     value: "geosite:salo-category-missing",
@@ -99,7 +107,9 @@ test("official authenticated-by-filesystem API confirms balancer overrides and a
     assert(monitor.outbounds instanceof Map);
     assert.equal(session.monitor!.close, undefined);
     await session.setZapretMode!("discord", signal);
-    assert((await session.xrayStatus!()).rules.includes("zapret-discord-process"));
+    assert(
+      (await session.xrayStatus!()).rules.includes("zapret-discord-process"),
+    );
     const routing = legacyProfile({}, false);
     routing.rules[0].action = { type: "group", ids: [first.id, second.id] };
     const undo = await session.applyPolicy!(
@@ -135,6 +145,43 @@ test("official authenticated-by-filesystem API confirms balancer overrides and a
   }
 });
 
+test("Xray switches installed nodes, isolates the internal pool and keeps the selected exit across rule updates", async () => {
+  const first = parseUri("trojan://synthetic@127.0.0.1:12345");
+  const second = parseUri("trojan://synthetic@127.0.0.1:12346");
+  const base = {
+    profiles: [first, second],
+    selectedId: first.id,
+    switchCandidates: [first.id, second.id],
+  };
+  const adapter = new XrayAdapter(() => {});
+  const session = await adapter.launch(bin, base, false, signal);
+  try {
+    const selector = session.selector!;
+    assert.deepEqual(selector.ids, base.switchCandidates);
+    assert.deepEqual((await session.xrayStatus!()).pools, []);
+    await assert.rejects(
+      session.xrayBalance!(currentPool, "node-" + second.id),
+    );
+    await assert.rejects(selector.select("unknown", signal));
+    await selector.select(second.id, signal);
+    assert.equal(await selector.current(signal), second.id);
+    await session.setZapretMode!("discord", signal);
+    assert.equal(await selector.current(signal), second.id);
+    const undo = await session.applyPolicy!(
+      { ...base, selectedId: second.id, routing: legacyProfile({}, false) },
+      signal,
+    );
+    assert(undo);
+    assert.equal(await selector.current(signal), second.id);
+    await undo();
+    assert.equal(await selector.current(signal), second.id);
+    await selector.select(first.id, signal);
+    assert.equal(await selector.current(signal), first.id);
+  } finally {
+    await session.stop();
+  }
+});
+
 // Only a fresh Linux network namespace with a single loopback device is
 // accepted. The test deliberately leaves the host DNS service out of scope.
 test(
@@ -164,29 +211,39 @@ test(
     await ip("link", "set", "uplink", "up");
     await ip("route", "add", "default", "dev", "uplink", "metric", "100");
     const before = (await ip("route", "show")).stdout;
-    const proxy = http.createServer();
-    proxy.on("connect", (_req, socket) => {
-      socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
-      socket.once("data", () =>
-        socket.end(
-          "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nsalo",
-        ),
-      );
-    });
-    proxy.listen(0, "127.0.0.1");
-    await once(proxy, "listening");
-    t.after(() => proxy.close());
-    const p = parseSubscription(
-      JSON.stringify({
-        outbounds: [
-          {
-            type: "http",
-            server: "127.0.0.1",
-            server_port: (proxy.address() as AddressInfo).port,
-          },
-        ],
-      }),
-    ).profiles[0];
+    async function exit(marker: string) {
+      const proxy = http.createServer();
+      proxy.on("connect", (req, socket) => {
+        socket.on("error", () => {});
+        socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        if (req.url?.endsWith(":18082")) {
+          socket.on("data", () => socket.write(marker));
+        } else {
+          socket.once("data", () =>
+            socket.end(
+              "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nsalo",
+            ),
+          );
+        }
+      });
+      proxy.listen(0, "127.0.0.1");
+      await once(proxy, "listening");
+      t.after(() => proxy.close());
+      return parseSubscription(
+        JSON.stringify({
+          outbounds: [
+            {
+              type: "http",
+              server: "127.0.0.1",
+              server_port: (proxy.address() as AddressInfo).port,
+            },
+          ],
+        }),
+      ).profiles[0];
+    }
+    const p = await exit("first"),
+      other = await exit("second");
+    const switchCandidates = [p.id, other.id];
     const routing = legacyProfile({}, false);
     routing.rules = [
       {
@@ -205,18 +262,27 @@ test(
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
     const socket = path.join(dir, "api");
     const cfg = compileXray(
-      { selectedId: p.id, profiles: [p], routing },
+      { selectedId: p.id, profiles: [p, other], routing, switchCandidates },
       socket + ",0600",
       true,
       process.platform,
       undefined,
-      undefined,
+      {
+        port: await freePort(),
+        qualityPort: await freePort(),
+        ids: switchCandidates,
+        secret: "isolated-test",
+      },
       true,
     );
     const tun = cfg.inbounds.find((i) => i.protocol === "tun")!;
     Object.assign(tun.settings, { autoSystemDnsToGateway: false });
     const file = path.join(dir, "runtime.json");
-    await fs.writeFile(file, JSON.stringify(cfg), { mode: 0o600 });
+    await fs.writeFile(
+      file,
+      JSON.stringify({ ...cfg, routing: runtimeRouting(cfg) }),
+      { mode: 0o600 },
+    );
     const child = spawn(bin, ["run", "-c", file], {
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -263,6 +329,30 @@ test(
       assert((exit.bytes.upload ?? 0) > 0 && (exit.bytes.download ?? 0) > 0);
       assert.equal(sample.rows, null);
       assert.equal((await fs.stat(socket)).mode & 0o777, 0o600);
+      const open = async () => {
+        const socket = connect(18082, "198.18.11.1");
+        socket.on("error", () => {});
+        t.after(() => {
+          socket.destroy();
+        });
+        await once(socket, "connect", { signal: AbortSignal.timeout(3000) });
+        return async () => {
+          const data = once(socket, "data", {
+            signal: AbortSignal.timeout(3000),
+          });
+          socket.write("ping");
+          return (await data)[0].toString();
+        };
+      };
+      assert.equal(await control.selected(signal), p.id);
+      const old = await open();
+      assert.equal(await old(), "first");
+      await control.select(other.id, signal);
+      assert.equal(await control.selected(signal), other.id);
+      assert.equal(await (await open())(), "second");
+      assert.equal(await old(), "first");
+      await control.select(p.id, signal);
+      assert.equal(await (await open())(), "first");
       await api("rmrules", "rule-node-0");
       await assert.rejects(
         fetch("http://198.18.11.1:18081", {

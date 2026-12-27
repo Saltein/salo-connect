@@ -1,6 +1,12 @@
 .sections {
   composes: sections from "../../shared/styles/controls.module.scss";
 }
+.heading {
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--gap-control);
+}
+.heading,
 .modes {
   display: flex;
   flex-wrap: wrap;

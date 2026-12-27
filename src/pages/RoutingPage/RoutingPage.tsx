@@ -6,7 +6,6 @@ import { DestinationRules } from "@/features/DestinationRules/DestinationRules";
 import { ApplicationRules } from "@/features/ApplicationRules";
 import { useBusy, useCommands } from "@/entities/client";
 import { Button } from "@/shared/ui/Button";
-import { Panel } from "@/shared/ui/Panel";
 
 import s from "./RoutingPage.module.scss";
 export function RoutingPage({ data }: { data: Snapshot }) {
@@ -15,7 +14,8 @@ export function RoutingPage({ data }: { data: Snapshot }) {
   const { act, patch } = useCommands();
   return (
     <div className={s.sections}>
-      <Panel>
+      <header className={s.heading}>
+        <h1>Маршрутизация</h1>
         <div
           className={s.modes}
           role="group"
@@ -41,7 +41,7 @@ export function RoutingPage({ data }: { data: Snapshot }) {
             Продвинутый режим
           </Button>
         </div>
-      </Panel>
+      </header>
       <div hidden={!advanced}>
         <RuleSetLibrary data={data} visible={advanced}>
           <RoutingProfiles data={data} />

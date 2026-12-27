@@ -11,6 +11,7 @@ import net from "node:net";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { SingBoxAdapter } from "../electron/sing-box-adapter.cjs";
+import { probeHost } from "../electron/xray-probe.cjs";
 import { XrayAdapter } from "../electron/xray-adapter.cjs";
 import { parseSubscription } from "../electron/subscription.cjs";
 import { qualityDefaults } from "../src/shared/api/quality";
@@ -34,7 +35,7 @@ for (const kind of ["sing-box", "xray"] as const)
         "-subj",
         "/CN=127.0.0.1",
         "-addext",
-        "subjectAltName=IP:127.0.0.1",
+        "subjectAltName=IP:127.0.0.1,DNS:" + probeHost,
         "-keyout",
         key,
         "-out",
@@ -70,7 +71,10 @@ for (const kind of ["sing-box", "xray"] as const)
         hits.map(async (_, i) => {
           const proxy = http.createServer();
           proxy.on("connect", (req, socket, head) => {
-            const port = Number(req.url?.split(":").at(-1));
+            const port =
+              req.url === probeHost + ":443"
+                ? securePort
+                : Number(req.url?.split(":").at(-1));
             if (![securePort, plainPort].includes(port)) {
               socket.destroy();
               return;
@@ -108,7 +112,11 @@ for (const kind of ["sing-box", "xray"] as const)
       const signal = AbortSignal.timeout(45000);
       const session = await adapter.launch(
         bin,
-        { profiles, selectedId: "p0" },
+        {
+          profiles,
+          selectedId: "p0",
+          switchCandidates: kind === "xray" ? ["p0", "p1"] : undefined,
+        },
         false,
         signal,
       );
@@ -121,6 +129,16 @@ for (const kind of ["sing-box", "xray"] as const)
         downloadUrl: httpsUrl + "/download",
       };
       try {
+        if (kind === "xray") {
+          const selector = session.selector!;
+          await selector.verify("p1", signal);
+          await selector.verify(null, signal);
+          assert.deepEqual(hits, [1, 1]);
+          await selector.select("p1", signal);
+          assert.equal(await selector.current(signal), "p1");
+          await selector.verify(null, signal);
+          assert.deepEqual(hits, [1, 2]);
+        }
         for (const i of [1, 0]) {
           const before = [...hits];
           const fast = await session.quality!.run(

@@ -9,24 +9,28 @@ export interface XrayProbe {
   port: number;
   secret: string;
 }
-// CONNECT is authenticated, routed only to the fixed probe host, and followed
-// by ordinary certificate/hostname verification inside the proxy tunnel.
+// Both authenticated listeners probe the same fixed HTTPS target. The
+// per-node account bypasses the selected route for the pre-switch check.
 export async function probeXray(
   probe: XrayProbe,
   id: string,
   cancel: AbortSignal,
+  candidate?: { port: number; user: string },
 ): Promise<Ping> {
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(8000)]);
   const start = performance.now();
   const request = http.request({
     host: "127.0.0.1",
-    port: probe.port,
+    port: candidate?.port ?? probe.port,
     method: "CONNECT",
     path: probeHost + ":443",
     signal,
     headers: {
       "Proxy-Authorization":
-        "Basic " + Buffer.from("probe:" + probe.secret).toString("base64"),
+        "Basic " +
+        Buffer.from((candidate?.user ?? "probe") + ":" + probe.secret).toString(
+          "base64",
+        ),
     },
   });
   try {

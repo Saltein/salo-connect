@@ -33,7 +33,7 @@ const columns = [
   "Загружено",
   "Отправлено",
 ];
-const height = 34;
+const height = 30;
 type RuleKind = "domain" | "process" | "both";
 function RuleDialog({
   row,
@@ -252,7 +252,7 @@ export function ConnectionTable({
               aria-rowcount={(page?.count ?? 0) + 1}
               className={s.grid}
             >
-              <div role="row" className={s.columns}>
+              <div role="row" className={s.columns} style={{ height }}>
                 {columns.map((c) => (
                   <b role="columnheader" key={c}>
                     {c}
@@ -269,7 +269,7 @@ export function ConnectionTable({
                     aria-rowindex={page.offset + i + 2}
                     key={row.id}
                     className={s.row}
-                    style={{ top: (page.offset + i) * height }}
+                    style={{ height, top: (page.offset + i) * height }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       open(row, e.clientX, e.clientY);

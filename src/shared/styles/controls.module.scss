@@ -3,29 +3,21 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--gap-control);
-}
-
-.section-title {
-  margin-bottom: 10px;
+  margin-bottom: var(--gap-control);
 }
 .section-title h2 {
   overflow-wrap: anywhere;
 }
 
-.muted {
-  color: var(--muted);
-  font-size: var(--text-control);
-  line-height: 1.55;
-}
-
+.muted,
 .hint {
   color: var(--muted);
   font-size: var(--text-control);
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .hint {
-  margin-top: 12px;
+  margin-top: var(--gap-small);
   font-size: var(--text-small);
 }
 .setting-row {
@@ -40,18 +32,20 @@
   font-size: var(--text-body);
 }
 .setting-row small {
-  margin-top: 3px;
+  margin-top: 1px;
 }
 
 .button-row {
   display: flex;
-  gap: 9px;
+  gap: var(--gap-control);
   align-items: center;
-  margin-bottom: 10px;
-}
-.button-row {
   flex-wrap: wrap;
-  margin-top: 15px;
+  margin-block: var(--gap-control);
+}
+
+.setting-row .button-row {
+  margin: 0;
+  justify-content: flex-end;
 }
 
 .notice {
@@ -59,10 +53,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--gap-control);
-  margin-bottom: 15px;
+  margin-bottom: var(--gap-control);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   background: var(--teal);
   color: var(--teal-ink);
   font-size: var(--text-control);
@@ -92,17 +86,18 @@
 
 .input-row {
   display: flex;
-  gap: 9px;
+  gap: var(--gap-control);
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: var(--gap-control);
 }
 .input-row input {
   min-width: 0;
   flex: 1;
 }
 .icon-btn {
-  width: 33px;
-  height: 33px;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
   border-radius: 7px;
@@ -114,7 +109,7 @@
 }
 
 .empty {
-  padding: 24px 12px;
+  padding: 14px 10px;
   text-align: center;
   display: grid;
   justify-items: center;
@@ -135,7 +130,7 @@
   gap: 7px;
   color: var(--muted);
   border: 1px solid var(--line);
-  padding: 5px 10px;
+  padding: 3px 8px;
   border-radius: 99px;
   font-size: var(--text-small);
   white-space: nowrap;

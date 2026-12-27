@@ -1,8 +1,8 @@
 .dashboard {
   display: grid;
   grid-template-columns: minmax(270px, 0.82fr) minmax(0, 1.18fr);
-  gap: clamp(10px, 1.5vw, 18px);
-  align-items: start;
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--gap-section);
   height: 100%;
   min-height: 280px;
 }
@@ -11,18 +11,22 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 10px;
+  align-content: start;
+  gap: var(--gap-control);
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-color: var(--input-line) var(--field);
 }
 
 .servers {
-  align-self: stretch;
-  min-height: 0;
+  align-content: stretch;
   grid-template-rows: minmax(0, 1fr);
 }
 
 @media (max-width: 850px) {
   .dashboard {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
     height: auto;
   }
 }

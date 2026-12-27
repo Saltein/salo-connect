@@ -41,13 +41,16 @@ export function App() {
   return (
     <div className={s.shell}>
       <Navigation tab={tab} setTab={setTab} />
-      <main className={tab === "home" ? s.home : undefined}>
-        {tab !== "home" && (
+      <main
+        className={
+          tab === "home" ? s.home : tab === "logs" ? s.logs : undefined
+        }
+      >
+        {tab !== "home" && tab !== "apps" && (
           <h1 className={s["page-title"]}>
             {
               {
-                monitor: "Network Monitor",
-                apps: "Маршрутизация",
+                monitor: "Монитор сети",
                 settings: "Настройки",
                 logs: "Журнал",
               }[tab]
@@ -65,7 +68,11 @@ export function App() {
         {tab === "logs" && <LogPage />}
       </main>
       <aside className={s.notifications} aria-label="Уведомления">
-        <UpdateNotice key={data.appUpdate.version} appUpdate={data.appUpdate} canInstallAppUpdate={data.canInstallAppUpdate} />
+        <UpdateNotice
+          key={data.appUpdate.version}
+          appUpdate={data.appUpdate}
+          canInstallAppUpdate={data.canInstallAppUpdate}
+        />
         {data.loadingError && (
           <Toast
             key={`load-${data.loadingError}`}

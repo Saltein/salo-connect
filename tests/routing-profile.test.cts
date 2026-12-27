@@ -1,10 +1,13 @@
+import { compileXray } from "../electron/xray-config.cjs";
+import { manualTestProfiles } from "./routing-fixtures.cjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  manualTestProfiles,
+  blankProfile,
+  availablePresets,
   presets,
   type RoutingProfile,
   type RoutingCondition,
@@ -32,7 +35,7 @@ function rule(id: string, condition: RoutingCondition, action: RoutingAction) {
   return { id, name: id, enabled: true, condition, action };
 }
 const profile: RoutingProfile = {
-  ...presets[5],
+  ...blankProfile,
   id: "personal",
   fallback: { type: "direct" },
   rules: [
@@ -478,4 +481,70 @@ test("migration keeps original settings, ordered legacy rules and explicit activ
   assert.deepEqual(switched.destinations, destinations);
   assert.equal(switched.mode, "include");
   await core.stop();
+});
+
+test("the Russian sites exception only routes matching domains directly on both cores", () => {
+  assert.deepEqual(
+    presets.map((p) => p.id),
+    ["builtin-full", "builtin-smart", "builtin-except-ru"],
+  );
+  const routing = readProfile(
+    presets.find((p) => p.id === "builtin-except-ru"),
+  );
+  const category = "geosite:category-ru";
+  const policy = compilePolicy(
+    routing,
+    n.id,
+    { [category]: "/test/category.srs" },
+    "linux",
+  );
+  assert.deepEqual(
+    policy.rules[0].rules,
+    ["ru", "xn--p1ai", "su"].map((v) => ({ domain_suffix: [v] })),
+  );
+  assert.deepEqual(policy.rules[1].rule_set, ["set-" + category]);
+  assert(policy.rules.every((r) => r.outbound === "direct"));
+  assert.equal(policy.final, "node-" + n.id);
+  assert.throws(
+    () => compilePolicy(routing, n.id, {}, "linux"),
+    /geosite:category-ru/,
+  );
+  const xray = compileXray({ ...base, routing }, "/s");
+  assert.deepEqual(
+    xray.routing.rules
+      .filter((r) => r.outboundTag === "direct" && r.domain)
+      .map((r) => r.domain),
+    [["domain:ru"], ["domain:xn--p1ai"], ["domain:su"], [category]],
+  );
+  assert.equal(xray.routing.rules.at(-1)?.outboundTag, "node-" + n.id);
+});
+
+test("retired templates remain available only when applied and keep stored rules", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "salo-retired-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new SettingsService(dir, {
+    isEncryptionAvailable: () => false,
+    encryptString: Buffer.from,
+    decryptString: (v: Buffer) => v.toString(),
+  });
+  const old = {
+    ...manualTestProfiles[0],
+    id: "builtin-gaming",
+    name: "Gaming",
+  };
+  await fs.writeFile(
+    store.file,
+    JSON.stringify({
+      schemaVersion: 2,
+      settings: { appliedRouting: old, routingProfiles: [profile] },
+      private: { profiles: [], subscriptions: [] },
+    }),
+  );
+  const loaded = await store.load();
+  assert.deepEqual(loaded.routingProfiles, [profile]);
+  assert.deepEqual(availablePresets(loaded.appliedRouting).at(-1), old);
+  assert.equal(
+    availablePresets(null).some((p) => p.id === old.id),
+    false,
+  );
 });

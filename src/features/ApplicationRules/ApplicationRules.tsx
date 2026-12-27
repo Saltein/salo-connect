@@ -26,34 +26,32 @@ export function ApplicationRules({ data }: { data: Snapshot }) {
   return (
     <Panel>
       <div className={s["section-title"]}>
-        <div>
-          <h2>Список приложений</h2>
+        <h2>Список приложений</h2>
+        <span className={s.muted}>Правил: {data.apps.length}</span>
+        <div className={s["button-row"]}>
+          <Button
+            variant="secondary"
+            disabled={blocked}
+            onClick={async () => {
+              const a = await act("pick", () => window.vpn.pickApps());
+              if (a?.length) mergeApps(a);
+            }}
+          >
+            <Icon name="folder" />
+            Выбрать {data.platform === "win32" ? ".exe" : "файл"}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={blocked}
+            onClick={async () => {
+              const a = await act("processes", () => window.vpn.processes());
+              if (a) setProcesses(a);
+            }}
+          >
+            <Icon name="apps" />
+            Запущенные процессы
+          </Button>
         </div>
-        <span className={s.muted}>{data.apps.length} правил</span>
-      </div>
-      <div className={s["button-row"]}>
-        <Button
-          variant="secondary"
-          disabled={blocked}
-          onClick={async () => {
-            const a = await act("pick", () => window.vpn.pickApps());
-            if (a?.length) mergeApps(a);
-          }}
-        >
-          <Icon name="folder" />
-          Выбрать {data.platform === "win32" ? ".exe" : "файл"}
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={blocked}
-          onClick={async () => {
-            const a = await act("processes", () => window.vpn.processes());
-            if (a) setProcesses(a);
-          }}
-        >
-          <Icon name="apps" />
-          Запущенные процессы
-        </Button>
       </div>
       <form
         className={s["input-row"]}

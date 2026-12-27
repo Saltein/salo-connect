@@ -22,6 +22,7 @@ export function RoutingMode({ data }: { data: Snapshot }) {
           <button
             disabled={blocked}
             key={id}
+            aria-pressed={data.mode === id}
             className={s.mode + " " + (data.mode === id ? s.selected : "")}
             onClick={() => patch({ mode: id })}
           >

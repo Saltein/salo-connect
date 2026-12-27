@@ -364,6 +364,14 @@ export class CoreManager {
     });
   }
 
+  private liveSelector(id: string, mode: SwitchMode) {
+    const selector = this.session?.selector;
+    if (!selector?.ids.includes(id)) return;
+    if (mode === "force" && (!selector.connections || !selector.closeConnections))
+      return;
+    return selector;
+  }
+
   switchServer(
     id: string,
     mode: SwitchMode,
@@ -378,13 +386,13 @@ export class CoreManager {
       );
     if (
       id !== this.lastWorking?.options.selectedId &&
-      !this.session?.selector?.ids.includes(id) &&
+      !this.liveSelector(id, mode) &&
       !(prepare && this.adapter.guardReplacement && this.adapter.check)
     )
       return Promise.reject(
         new NetworkError(
           "config",
-          "Сервер отсутствует в текущем Selector. Работающее подключение сохранено",
+          "Для такой смены сервера требуется переподключение. Работающее подключение сохранено",
         ),
       );
 
@@ -467,7 +475,7 @@ export class CoreManager {
   }
 
   private async switchOnce(request: SwitchRequest, cancel: AbortSignal) {
-    const selector = this.session?.selector;
+    const selector = this.liveSelector(request.id, request.mode);
     const lifetime = this.sessionExit?.signal;
     const previous = this.lastWorking;
     if (!previous || !lifetime)
@@ -480,7 +488,7 @@ export class CoreManager {
       this.reportSwitch(request, "unchanged");
       return;
     }
-    if (!selector?.ids.includes(id)) {
+    if (!selector) {
       signal.throwIfAborted();
       await this.switchByRestart(request, previous, cancel);
       return;
@@ -498,7 +506,7 @@ export class CoreManager {
     ) => this.reportSwitch(request, stage, metrics, extra);
     const sample = async (required = false) => {
       try {
-        return await selector.connections(signal);
+        return await selector.connections?.(signal);
       } catch (error) {
         signal.throwIfAborted();
         if (required) throw error;
@@ -531,11 +539,11 @@ export class CoreManager {
       if (mode === "force") {
         report("closing");
         const remaining = await sample(true);
-        closing = await selector.connections(signal, id);
+        closing = await selector.connections!(signal, id);
         for (const connection of before ?? []) {
           if (remaining?.has(connection)) closing.add(connection);
         }
-        await selector.closeConnections(closing, signal);
+        await selector.closeConnections!(closing, signal);
         for (const connection of closing) before?.add(connection);
       }
       let after = before && (await sample(mode === "force"));
@@ -614,7 +622,7 @@ export class CoreManager {
       const config = await request.prepare(signal);
       await this.adapter.check(config.binary, config.options, signal);
       const sampled = await this.session?.selector
-        ?.connections(signal)
+        ?.connections?.(signal)
         .catch(() => undefined);
       signal.throwIfAborted();
       await this.replace(

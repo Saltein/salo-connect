@@ -1,7 +1,11 @@
 .input {
   composes: input-row from "../../shared/styles/controls.module.scss";
 }
+.input:last-child {
+  margin-bottom: 0;
+}
 .hint {
+  margin-block: 3px var(--gap-small);
   composes: muted from "../../shared/styles/controls.module.scss";
 }
 .remove {

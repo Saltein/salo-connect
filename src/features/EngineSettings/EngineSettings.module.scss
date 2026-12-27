@@ -6,7 +6,7 @@
   margin: 0;
 }
 .heading {
-  margin-bottom: 16px;
+  margin-bottom: var(--gap-section);
 }
 .chooser {
   border: 0;
@@ -30,7 +30,7 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  padding: 8px 12px;
+  padding: 4px 10px;
   border: 1px solid var(--input-line);
   border-radius: var(--radius-control);
   font-weight: 600;
@@ -51,20 +51,20 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
   gap: var(--gap-control);
-  margin-top: 16px;
+  margin-top: var(--gap-section);
 }
 .engine {
   display: grid;
   align-content: start;
   gap: var(--gap-control);
   min-width: 0;
-  padding: 15px;
+  padding: var(--gap-section);
   border: 1px solid var(--line);
   background: var(--field);
   border-radius: var(--radius-control);
 }
 .engines + .engine {
-  margin-top: 16px;
+  margin-top: var(--gap-section);
 }
 .engineHeader {
   display: flex;
@@ -89,6 +89,7 @@
   font-variant-numeric: tabular-nums;
 }
 .details {
+  margin: 0;
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }

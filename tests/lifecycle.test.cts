@@ -529,3 +529,51 @@ test("a server switch cancels an active Real delay probe without stopping the VP
   assert.equal(stops, 0);
   await manager.stop();
 });
+
+test("switch without connection enumeration verifies, rolls back and reports unavailable counts", async () => {
+  let selected = "one",
+    fail = true,
+    launches = 0;
+  const checks: string[] = [],
+    saved: string[] = [];
+  const { manager, states } = setup(
+    async () => {
+      launches++;
+      return {
+        ...session(),
+        engine: "xray",
+        selector: {
+          ids: ["one", "two"],
+          current: async () => selected,
+          select: async (id) => {
+            selected = id;
+          },
+          verify: async (id) => {
+            checks.push(id ?? "current");
+            if (fail && !id) throw Error("offline");
+          },
+        },
+      };
+    },
+    undefined,
+    {},
+    {
+      remember: async (c) => {
+        saved.push(c.options.selectedId);
+      },
+      restoreSettings: async () => false,
+    },
+  );
+  await manager.start(config);
+  await assert.rejects(manager.switchServer("two", "force"), /переподключение/);
+  await assert.rejects(manager.switchServer("two", "preserve"), /восстановлен/);
+  assert.equal(selected, "one");
+  assert.deepEqual(saved, ["one"]);
+  fail = false;
+  await manager.switchServer("two", "preserve");
+  assert.deepEqual(checks, ["two", "current", "two", "current"]);
+  assert.deepEqual(saved, ["one", "two"]);
+  assert.equal(launches, 1);
+  assert.equal(states.at(-1)?.serverSwitch?.metrics.closedConnections, null);
+  await manager.stop();
+});

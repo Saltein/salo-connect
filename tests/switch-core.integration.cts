@@ -21,7 +21,7 @@ import { SingBoxAdapter } from "../electron/sing-box-adapter.cjs";
 import { ConfigCompiler, classifySettingsChange } from "../electron/config.cjs";
 import { clashSelector } from "../electron/clash-selector.cjs";
 import { api, freePort } from "../electron/net.cjs";
-import { presets } from "../src/shared/api/routing";
+import { blankProfile } from "../src/shared/api/routing";
 import type { Snapshot } from "../src/shared/api/contracts";
 
 const exec = promisify(execFile);
@@ -169,7 +169,7 @@ test(
       outbound("offline"),
     ]);
     const routing = {
-      ...presets[5],
+      ...blankProfile,
       rules: [],
       fallback: { type: "current" } as const,
     };

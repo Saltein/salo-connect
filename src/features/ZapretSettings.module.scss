@@ -1,14 +1,14 @@
 .filters {
-  margin-block: 12px;
+  margin-block: var(--gap-control);
   summary {
     cursor: pointer;
     color: var(--teal-ink);
   }
   fieldset {
     display: grid;
-    gap: 10px;
+    gap: var(--gap-control);
     border: 0;
-    padding: 14px 0 0;
+    padding: var(--gap-control) 0 0;
     min-width: 0;
   }
   label {
@@ -51,7 +51,12 @@
     margin: 0;
   }
 }
+.actions select {
+  flex: 1;
+  min-width: 0;
+}
 .debug {
+  margin: 0;
   font-size: var(--text-small);
   overflow-wrap: anywhere;
   summary {

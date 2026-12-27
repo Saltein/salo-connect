@@ -1,31 +1,30 @@
-import {
-  manualTestProfiles,
-  presets,
-  type RoutingProfile,
-} from "@/shared/api/routing";
+import { availablePresets, type RoutingProfile } from "@/shared/api/routing";
 
-export function ProfileOptions({ profiles }: { profiles: RoutingProfile[] }) {
+export function ProfileOptions({
+  profiles,
+  applied,
+}: {
+  profiles: RoutingProfile[];
+  applied: RoutingProfile | null;
+}) {
   return (
     <>
       <optgroup label="Встроенные">
-        {presets.map((profile) => (
+        {availablePresets(applied).map((profile) => (
           <option key={profile.id} value={profile.id}>
             {profile.name}
           </option>
         ))}
       </optgroup>
-      <optgroup label="Ручная проверка">
-        {manualTestProfiles.map((profile) => (
-          <option key={profile.id} value={profile.id}>
-            {profile.name}
-          </option>
-        ))}
-      </optgroup>
-      {profiles.map((profile) => (
-        <option key={profile.id} value={profile.id}>
-          {profile.name}
-        </option>
-      ))}
+      {!!profiles.length && (
+        <optgroup label="Мои профили">
+          {profiles.map((profile) => (
+            <option key={profile.id} value={profile.id}>
+              {profile.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
     </>
   );
 }

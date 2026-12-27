@@ -59,10 +59,10 @@ h2 {
   line-height: 1.15;
 }
 h1 {
-  font-size: 32px;
+  font-size: 22px;
 }
 h2 {
-  font-size: 20px;
+  font-size: 17px;
 }
 small {
   display: block;
@@ -73,10 +73,10 @@ small {
 main {
   max-width: var(--content-width);
   margin: auto;
-  padding: 16px clamp(12px, 2vw, 24px);
+  padding: var(--gap-section) clamp(10px, 1.25vw, 16px);
 }
 
-input:not([type="checkbox"]),
+input:not([type="checkbox"], [type="radio"]),
 select,
 textarea {
   min-height: var(--control-height);
@@ -84,7 +84,7 @@ textarea {
   color: var(--ink);
   border: 1px solid var(--input-line);
   border-radius: var(--radius-control);
-  padding: 8px 10px;
+  padding: 4px 8px;
   font-size: var(--text-control);
 }
 
@@ -105,7 +105,7 @@ details pre {
 }
 
 details pre {
-  padding: 12px;
+  padding: var(--gap-control);
   background: var(--field);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -117,7 +117,7 @@ details pre {
   color: var(--ink);
 }
 details {
-  margin-top: 12px;
+  margin-top: var(--gap-control);
   font-size: var(--text-small);
   color: var(--ink);
 }

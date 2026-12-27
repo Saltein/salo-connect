@@ -22,21 +22,20 @@ export function QuickProfilePicker({ data }: { data: Snapshot }) {
   return (
     <div className={s.picker}>
       <div role="status" className={s.active}>
-        Применённый профиль{" "}
+        Применено ·{" "}
         <strong>{active?.name ?? `Простой режим · ${simpleMode}`}</strong>
       </div>
-      <label>
-        Выбрать профиль
-        <select
-          value={selected}
-          disabled={blocked}
-          onChange={(e) => setDraft(e.target.value)}
-        >
-          <option value="">Простой режим</option>
-          <ProfileOptions profiles={data.routingProfiles} />
-        </select>
-      </label>
+      <select
+        aria-label="Выбрать профиль"
+        value={selected}
+        disabled={blocked}
+        onChange={(e) => setDraft(e.target.value)}
+      >
+        <option value="">Простой режим</option>
+        <ProfileOptions profiles={data.routingProfiles} applied={active} />
+      </select>
       <Button
+        aria-label="Применить профиль"
         disabled={
           blocked ||
           selected === (active?.id ?? "") ||
@@ -50,7 +49,7 @@ export function QuickProfilePicker({ data }: { data: Snapshot }) {
           setDraft(undefined);
         }}
       >
-        Применить профиль
+        Применить
       </Button>
     </div>
   );

@@ -14,7 +14,6 @@
 .home {
   display: flex;
   flex-direction: column;
-  padding-block: 14px;
 }
 
 .dashboard {
@@ -23,7 +22,16 @@
 }
 
 .page-title {
-  margin-bottom: 12px;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.logs {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .notifications {

@@ -144,6 +144,7 @@ export function RuleSetLibrary({
   const selected = filtered.find((c) => c.id === id) ?? filtered[0];
   return (
     <Catalog.Provider value={rows}>
+      {children}
       <Panel className={s.editor}>
         <details>
           <summary>Каталог сервисов и наборов правил</summary>
@@ -321,7 +322,6 @@ export function RuleSetLibrary({
           </fieldset>
         </details>
       </Panel>
-      {children}
     </Catalog.Provider>
   );
 }

@@ -14,11 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { NetworkMonitor } from "./network-monitor.cjs";
 import { MonitorStore } from "./monitor-store.cjs";
 import { readProfile } from "./profile-routing.cjs";
-import {
-  presets,
-  manualTestProfiles,
-  builtin,
-} from "../src/shared/api/routing";
+import { availablePresets, builtin } from "../src/shared/api/routing";
 import { previewForCore } from "./routing-preview.cjs";
 import { RuleSetManager, requiredSets } from "./rule-set-manager.cjs";
 import { parseAwg } from "./awg.cjs";
@@ -622,8 +618,7 @@ if (!app.requestSingleInstanceLock()) {
       function resolveRouting(id: string | null) {
         if (id === null) return null;
         const profile = [
-          ...presets,
-          ...manualTestProfiles,
+          ...availablePresets(store.data.appliedRouting),
           ...store.data.routingProfiles,
         ].find((p) => p.id === id);
         if (!profile) throw Error("Профиль не найден");

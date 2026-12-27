@@ -1,28 +1,22 @@
 .picker {
   display: grid;
-  width: 100%;
-  min-width: 0;
-  gap: var(--gap-control);
-  justify-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--gap-small) var(--gap-control);
   font-size: var(--text-control);
 }
 
 .active {
+  grid-column: 1 / -1;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 .active strong {
-  display: block;
-  font-size: var(--text-body);
+  color: var(--ink);
 }
 
-.picker label,
 .picker select {
-  display: block;
-  width: 100%;
   min-width: 0;
-}
-
-.picker select {
-  margin-top: var(--gap-small);
+  width: 100%;
 }
