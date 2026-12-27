@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import {
   strategies,
@@ -8,7 +9,8 @@ import {
 import path from "node:path";
 import fs from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { scrub } from "../diagnostics-service.cjs";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { systemPowerShell } from "./windows.cjs";
 import { includesDiscord, zapretDomains } from "../zapret-routing.cjs";
 import type { ZapretMode } from "../../src/shared/api/contracts";
@@ -78,19 +80,100 @@ const allFiles = [
   "quic-upgrade.lua",
   ...strategies.map(recipeFile),
 ];
-export async function hasFilterResources(version: string, files = allFiles) {
-  if (!versionPattern.test(version)) return false;
-  const dir = path.join(root(), version, "filters");
-  return (
-    await Promise.all(
-      files.map((file) =>
-        fs
-          .lstat(path.join(dir, file))
-          .then((s) => s.isFile())
-          .catch(() => false),
-      ),
+const runtimeFiles = [
+  "bin/winws2.exe",
+  "bin/WinDivert.dll",
+  "bin/WinDivert64.sys",
+  "bin/cygwin1.dll",
+  "lua/blobs.lua",
+  "lua/zapret-lib.lua",
+  "lua/zapret-antidpi.lua",
+];
+
+async function usableFile(file: string) {
+  try {
+    const stat = await fs.lstat(file);
+    return (
+      stat.isFile() &&
+      (stat.size > 0 || /(?:list|ipset)-exclude\.txt$/.test(file))
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+const inventoryFile = "runtime-sha256.json";
+
+async function fileDigest(file: string) {
+  return createHash("sha256")
+    .update(await fs.readFile(file))
+    .digest("hex");
+}
+
+const requiredFiles = [
+  ...runtimeFiles,
+  ...allFiles.map((name) => "filters/" + name),
+];
+
+async function inventory(dir: string) {
+  const entries: [string, string][] = [];
+  for (const group of ["bin", "lua", "filters"]) {
+    const folder = path.join(dir, group);
+    if (!(await fs.lstat(folder)).isDirectory()) return null;
+    for (const name of (await fs.readdir(folder)).sort()) {
+      const file = path.join(folder, name);
+      if (!(await usableFile(file))) return null;
+      entries.push([group + "/" + name, await fileDigest(file)]);
+    }
+  }
+  const names = new Set(entries.map(([name]) => name));
+  return requiredFiles.every((name) => names.has(name)) ? entries : null;
+}
+
+export async function verifiedRuntime(dir: string) {
+  try {
+    const manifest = path.join(dir, inventoryFile);
+    if (!(await fs.lstat(dir)).isDirectory() || !(await usableFile(manifest)))
+      return false;
+    const entries: unknown = JSON.parse(await fs.readFile(manifest, "utf8"));
+    // Enumerate the actual tree. Never resolve paths supplied by the manifest.
+    return (
+      Array.isArray(entries) && isDeepStrictEqual(entries, await inventory(dir))
+    );
+  } catch (e) {
+    if (
+      e instanceof SyntaxError ||
+      (e as NodeJS.ErrnoException).code === "ENOENT"
     )
-  ).every(Boolean);
+      return false;
+    throw e;
+  }
+}
+
+export async function hasFilterResources(version: string) {
+  return (
+    versionPattern.test(version) && verifiedRuntime(path.join(root(), version))
+  );
+}
+
+// Publish complete files from the verified ZIP. Healthy, possibly open files stay in place.
+export async function repairRuntime(staged: string, installed: string) {
+  for (const dir of ["bin", "lua", "filters"]) {
+    const target = path.join(installed, dir);
+    await fs.mkdir(target, { recursive: true });
+    if (!(await fs.lstat(target)).isDirectory())
+      throw Error("Некорректный каталог Zapret");
+    for (const name of await fs.readdir(path.join(staged, dir))) {
+      const file = path.join(target, name);
+      const source = path.join(staged, dir, name);
+      if (
+        !(await usableFile(file)) ||
+        (await fileDigest(file)) !== (await fileDigest(source))
+      )
+        await fs.rename(source, file);
+    }
+  }
 }
 
 // The 2.0.0 ZIP ships in "none" mode. Its actual address list is the backup.
@@ -157,46 +240,27 @@ export async function installZip(version: string, bytes: Buffer) {
         windowsHide: true,
       },
     );
-    for (const name of [
-      "bin/winws2.exe",
-      "bin/WinDivert.dll",
-      "bin/WinDivert64.sys",
-      "bin/cygwin1.dll",
-      "lua/blobs.lua",
-      "lua/zapret-lib.lua",
-      "lua/zapret-antidpi.lua",
-    ]) {
-      const stat = await fs.stat(path.join(runtime, name));
-      if (!stat.isFile() || !stat.size) throw Error();
-    }
     await prepareFilterResources(filters);
-    for (const file of allFiles) await fs.access(path.join(filters, file));
+    const entries = await inventory(runtime);
+    if (!entries) throw Error("Неполный комплект файлов Zapret");
+    await fs.writeFile(
+      path.join(runtime, inventoryFile),
+      JSON.stringify(entries),
+    );
     const installed = path.join(root(), version);
     if ((await installedVersions()).includes(version)) {
-      // An existing 1.1.12 install may be running. Publish only its new resources.
-      const target = path.join(installed, "filters");
-      const existing = await fs
-        .lstat(target)
-        .catch((e: NodeJS.ErrnoException) => {
-          if (e.code !== "ENOENT") throw e;
-          return null;
-        });
-      if (!existing) await fs.rename(filters, target);
-      else {
-        if (!existing.isDirectory()) throw Error();
-        for (const file of allFiles) {
-          await fs
-            .link(path.join(filters, file), path.join(target, file))
-            .catch((e: NodeJS.ErrnoException) => {
-              if (e.code !== "EEXIST") throw e;
-            });
-        }
-        if (!(await hasFilterResources(version, filterFiles))) throw Error();
-      }
+      await repairRuntime(runtime, installed);
+      if (!isDeepStrictEqual(entries, await inventory(installed)))
+        throw Error("Состав каталога Zapret отличается от релиза");
+      await fs.rename(
+        path.join(runtime, inventoryFile),
+        path.join(installed, inventoryFile),
+      );
     } else await fs.rename(runtime, installed);
-  } catch {
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
     throw Error(
-      "Не удалось установить Zapret. Проверьте права на Program Files и совместимость архива Flowseal",
+      "Не удалось установить Zapret" + (reason ? ": " + scrub(reason) : ""),
     );
   } finally {
     await fs.rm(stage, { recursive: true, force: true });
@@ -461,94 +525,130 @@ export async function startWinws(
   filters: ZapretFilters,
 ) {
   if (!versionPattern.test(version)) throw Error("Некорректная версия Zapret");
-  if (
-    (filters.ipset !== "none" ||
-      (mode !== "discord" && filters.youtubeWS !== "disabled")) &&
-    !(await hasFilterResources(version, filterFiles))
-  )
+  if (!(await hasFilterResources(version)))
     throw Error(
-      "Нужны файлы фильтров. Нажмите «Проверить обновления» для загрузки",
+      "Файлы Zapret не прошли проверку. Нажмите «Проверить обновления»",
     );
-  const cwd = path.join(root(), version, "bin");
-  const recipe = await fs
-    .readFile(
-      path.join(root(), version, "filters", recipeFile(filters.strategy)),
-      "utf8",
-    )
-    .catch((e: NodeJS.ErrnoException) => {
-      if (
-        e.code === "ENOENT" &&
-        (filters.strategy === "general" || filters.strategy === "alt2")
-      )
-        return null;
-      throw Error("Загрузите файлы стратегий через «Проверить обновления»");
-    });
+  const dir = path.join(root(), version);
+  const cwd = path.join(dir, "bin");
+  const recipe = await fs.readFile(
+    path.join(dir, "filters", recipeFile(filters.strategy)),
+    "utf8",
+  );
   const child = spawn(
     path.join(cwd, "winws2.exe"),
-    [
-      ...(recipe === null
-        ? winwsArgs(mode, filters)
-        : releaseArgs(recipe, mode, filters)),
-      await uplinkFilter(),
-    ],
+    [...releaseArgs(recipe, mode, filters), await uplinkFilter()],
     {
       cwd,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  return monitorWinws(child);
+}
+
+export async function monitorWinws(
+  child: ReturnType<typeof spawn>,
+  timeoutMs = 15000,
+) {
   let ended = false;
+  let exitReason = "";
+  let stderr = "";
   const done = new Promise<void>((resolve) => {
-    child.once("error", () => {
-      if (!child.pid) {
-        ended = true;
-        resolve();
-      }
+    child.once("error", (e: NodeJS.ErrnoException) => {
+      if (!child.pid)
+        exitReason =
+          "Windows не запустила winws2.exe (" +
+          (e.code ?? "код неизвестен") +
+          ")";
     });
+    // Give stderr time to drain, but inherited pipes must not delay route cleanup.
+    let drain: NodeJS.Timeout | undefined;
     child.once("exit", () => {
+      drain = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 250);
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(drain);
       ended = true;
+      exitReason ||=
+        "winws2.exe завершился (" +
+        (signal ? "сигнал " + signal : "код " + (code ?? "неизвестен")) +
+        ")";
       resolve();
     });
   });
+  function detail() {
+    const safe = scrub(
+      stderr
+        .replace(
+          /(?:password|passwd|token|key|secret|authorization)["']?\s*[:=]\s*[^\r\n]+/gi,
+          "[скрыто]",
+        )
+        .replace(/[\x00-\x08\x0b-\x1f]+/g, " ")
+        .trim(),
+    );
+    return safe ? " · " + safe : "";
+  }
   async function stop() {
-    if (!ended && !child.kill()) throw Error("Не удалось остановить winws2");
+    if (
+      !ended &&
+      child.exitCode === null &&
+      child.signalCode === null &&
+      !child.kill()
+    )
+      throw Error("Не удалось остановить winws2.exe");
     await done;
   }
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+    // Keep the prefix so truncation cannot remove a secret's key or URL scheme.
+    if (stderr.length < 4096) stderr += chunk.slice(0, 4096 - stderr.length);
+  });
+  const marker = "windivert initialized. capture is started.";
   try {
     await new Promise<void>((resolve, reject) => {
-      const fail = () =>
-        reject(
-          Error(
-            "WinDivert не подтвердил запуск. Проверьте права и другие запущенные экземпляры Zapret",
+      const timer = setTimeout(
+        () =>
+          reject(
+            Error(
+              "За " +
+                timeoutMs / 1000 +
+                " с winws2.exe не сообщил о начале захвата" +
+                detail(),
+            ),
           ),
-        );
-      const timer = setTimeout(fail, 15000);
+        timeoutMs,
+      );
       for (const stream of [child.stdout, child.stderr]) {
         let tail = "";
-        const read = (chunk: Buffer) => {
-          const message = tail + chunk.toString("utf8");
-          if (message.includes("windivert initialized. capture is started.")) {
+        stream?.setEncoding("utf8").on("data", (chunk: string) => {
+          const message = tail + chunk;
+          if (message.includes(marker)) {
             clearTimeout(timer);
             resolve();
           }
-          tail = message.slice(-80);
-        };
-        stream.on("data", read);
+          tail = message.slice(-marker.length);
+        });
       }
       void done.then(() => {
         clearTimeout(timer);
-        fail();
+        reject(Error(exitReason + detail()));
       });
     });
     return {
       done,
       stop,
+      get exitDetail() {
+        return exitReason + detail();
+      },
       get alive() {
-        return !ended;
+        return !ended && child.exitCode === null && child.signalCode === null;
       },
     };
-  } catch (e) {
+  } catch (error) {
     await stop();
-    throw e;
+    throw error;
   }
 }

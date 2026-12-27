@@ -10,12 +10,15 @@ import os from "node:os";
 import path from "node:path";
 import {
   readZapretFilters,
+  strategies,
+  strategyLabel,
   defaultZapretFilters,
   type ZapretFilters,
 } from "../src/shared/api/zapret";
 import { testZapretEndpoints } from "../electron/zapret-check.cjs";
 import {
   prepareFilterResources,
+  verifiedRuntime,
   winwsArgs,
 } from "../electron/platform/zapret-windows.cjs";
 import {
@@ -42,6 +45,9 @@ const release = {
 function fixture(
   options: {
     resources?: () => Promise<boolean>;
+    beforeStop?: (filters: ZapretFilters, route: ZapretMode) => void;
+    beforeRoute?: (mode: ZapretMode) => void;
+    onCrash?: () => void;
     test?: typeof testZapretEndpoints;
   } = {},
 ) {
@@ -56,6 +62,7 @@ function fixture(
   const queue = new OperationQueue();
   const service = new ZapretService(
     async (mode) => {
+      options.beforeRoute?.(mode);
       route = mode;
     },
     (task) => queue.run(task),
@@ -92,13 +99,17 @@ function fixture(
         const stop = exit;
         return {
           done,
-          stop: async () => stop(),
+          stop: async () => {
+            options.beforeStop?.(filters, route);
+            stop();
+          },
           get alive() {
             return alive;
           },
         };
       },
     },
+    options.onCrash,
   );
   const configure = (
     mode: ZapretMode,
@@ -107,6 +118,7 @@ function fixture(
   ) => queue.run(() => service.configure(mode, persist, filters));
   return {
     service,
+    queue,
     configure,
     starts,
     count: () => [installs, downloads],
@@ -399,4 +411,236 @@ test("release recipes retain their distinct actions and scope selected services"
   assert(args.includes("--hostlist-domains="+zapretDomains("youtube").join(",")));
   assert(!args.includes("--name=Discord Voice"));
   assert(!args.some(arg=>arg.includes("%")));
+});
+
+test("winws reports spawn failure, early stderr and timeout separately", async () => {
+  const { spawn } = await import("node:child_process");
+  const { monitorWinws } = await import("../electron/platform/zapret-windows.cjs");
+  const child = (script: string) => spawn(process.execPath, ["-e", script]);
+  await assert.rejects(monitorWinws(spawn(path.join(os.tmpdir(), "missing-salo-winws.exe"))), /ENOENT/);
+  await assert.rejects(monitorWinws(child("console.error('driver refused: token=test-secret');process.exitCode=7")), e =>
+    e instanceof Error && e.message.includes("код 7") && e.message.includes("driver refused") && !e.message.includes("test-secret"));
+  const silent = child("setInterval(()=>{},1000)");
+  await assert.rejects(monitorWinws(silent, 150), /не сообщил о начале захвата/);
+  assert.ok(silent.signalCode || silent.exitCode !== null);
+  const started = await monitorWinws(child("process.stdout.write('windivert initialized. ');setTimeout(()=>console.log('capture is started.'),20);setInterval(()=>{},1000)"));
+  assert.equal(started.alive, true);
+  await started.stop();
+  assert.equal(started.alive, false);
+});
+
+test("repair restores missing and damaged runtime files and preserves matching files", async () => {
+  const { repairRuntime } = await import("../electron/platform/zapret-windows.cjs");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "salo-runtime-"));
+  try {
+    const staged = path.join(dir, "stage"), current = path.join(dir, "installed");
+    for (const root of [staged, current])
+      for (const sub of ["bin", "lua", "filters"]) await fs.mkdir(path.join(root, sub), {recursive:true});
+    for (const file of ["bin/winws2.exe", "bin/WinDivert.dll", "lua/blobs.lua"])
+      await fs.writeFile(path.join(staged, file), "correct");
+    await fs.writeFile(path.join(current, "bin/winws2.exe"), "invalid");
+    await fs.writeFile(path.join(current, "lua/blobs.lua"), "correct");
+    await repairRuntime(staged, current);
+    for (const file of ["bin/winws2.exe", "bin/WinDivert.dll", "lua/blobs.lua"])
+      assert.equal(await fs.readFile(path.join(current, file), "utf8"), "correct");
+    assert.equal(await fs.readFile(path.join(staged, "lua/blobs.lua"), "utf8"), "correct");
+  } finally { await fs.rm(dir, {recursive:true, force:true}); }
+});
+
+test("every launch requires the full runtime inventory, including strategy files", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "salo-verify-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const rows: string[][] = [];
+  const files = {
+    bin: [
+      "winws2.exe",
+      "WinDivert.dll",
+      "WinDivert64.sys",
+      "cygwin1.dll",
+      "sample.bin",
+    ],
+    lua: ["blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua"],
+    filters: [
+      "addresses.txt",
+      "ipset-exclude.txt",
+      "list-exclude.txt",
+      "wssize-compensate.lua",
+      "wssize-retry.lua",
+      "quic-upgrade.lua",
+      ...strategies.map((id) => strategyLabel(id).replace(/^G/, "g") + ".bat"),
+    ],
+  };
+  for (const [group, names] of Object.entries(files)) {
+    await fs.mkdir(path.join(dir, group));
+    for (const name of names.sort()) {
+      await fs.writeFile(path.join(dir, group, name), name);
+      rows.push([
+        group + "/" + name,
+        createHash("sha256").update(name).digest("hex"),
+      ]);
+    }
+  }
+  const manifest = path.join(dir, "runtime-sha256.json");
+  assert.equal(await verifiedRuntime(dir), false);
+  await fs.writeFile(manifest, JSON.stringify(rows.slice(1)));
+  assert.equal(await verifiedRuntime(dir), false);
+  await fs.writeFile(manifest, JSON.stringify(rows));
+  assert.equal(await verifiedRuntime(dir), true);
+  await fs.writeFile(path.join(dir, "filters", "general.bat"), "corrupt");
+  assert.equal(await verifiedRuntime(dir), false);
+  await fs.writeFile(path.join(dir, "filters", "general.bat"), "general.bat");
+  await fs.rm(path.join(dir, "bin", "winws2.exe"));
+  await fs.writeFile(
+    manifest,
+    JSON.stringify(rows.filter(([name]) => name !== "bin/winws2.exe")),
+  );
+  assert.equal(await verifiedRuntime(dir), false);
+});
+
+test("installation waits for the session queue and respects shutdown while queued", async () => {
+  const f = fixture();
+  let release!: () => void;
+  const lock = f.queue.run(
+    () => new Promise<void>((resolve) => (release = resolve)),
+  );
+  const update = f.service.check();
+  await setImmediate();
+  assert.deepEqual(f.count(), [0, 1]);
+  f.service.cancelUpdate();
+  release();
+  await Promise.all([update, lock]);
+  assert.deepEqual(f.count(), [0, 1]);
+  await f.service.check();
+  assert.deepEqual(f.count(), [1, 2]);
+});
+
+test("batch removes direct routes before each stop and never loses a running trial", async () => {
+  let refuse = true;
+  const stopped: ZapretMode[] = [];
+  const f = fixture({
+    beforeStop(filters, route) {
+      stopped.push(route);
+      if (refuse && filters.strategy === "alt") throw Error("cannot stop");
+    },
+  });
+  await f.configure("discord", saved);
+  await assert.rejects(
+    f.queue.run(() => f.service.testStrategies(["alt"])),
+    /cannot stop/,
+  );
+  assert(stopped.every((mode) => mode === "off"));
+  assert.deepEqual(
+    f.starts.map((v) => v.strategy),
+    ["general", "alt"],
+  );
+  assert.equal(f.route(), "off");
+  assert.equal(f.service.state.batch?.active, false);
+  refuse = false;
+  await f.configure("off", saved);
+  assert.equal(f.service.state.running, null);
+});
+
+test("failure to clear routes cannot skip cleanup of a rejected process", async () => {
+  const f = fixture({
+    beforeRoute() {
+      throw Error("API unavailable");
+    },
+  });
+  await assert.rejects(f.configure("both", saved), /API unavailable/);
+  assert.equal(f.service.state.running, null);
+  assert.equal(f.service.state.mode, "off");
+});
+
+test("winws exit is observed even if a descendant inherits its pipes", async () => {
+  const { spawn } = await import("node:child_process");
+  const { monitorWinws } =
+    await import("../electron/platform/zapret-windows.cjs");
+  const child = spawn(process.execPath, [
+    "-e",
+    `
+    console.log("windivert initialized. capture is started.");
+    require("node:child_process").spawn(process.execPath,
+      ["-e", "setTimeout(() => {}, 4000)"],
+      { windowsHide: true, stdio: ["ignore", process.stdout, process.stderr] }).unref();
+    process.exitCode = 7;
+  `,
+  ]);
+  const runtime = await monitorWinws(child);
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  await Promise.race([
+    runtime.done,
+    sleep(2000, undefined, { ref: false }).then(() =>
+      assert.fail("inherited pipes"),
+    ),
+  ]);
+  assert.match(runtime.exitDetail, /код 7/);
+});
+
+test("truncated stderr and quoted credentials are redacted before diagnostics", async () => {
+  const { spawn } = await import("node:child_process");
+  const { monitorWinws } =
+    await import("../electron/platform/zapret-windows.cjs");
+  for (const script of [
+    'console.error("token=" + "sensitive".repeat(900))',
+    'console.error(JSON.stringify({password:"sensitive"}))',
+  ]) {
+    await assert.rejects(
+      monitorWinws(spawn(process.execPath, ["-e", script])),
+      (e) =>
+        e instanceof Error &&
+        !e.message.includes("sensitive") &&
+        e.message.includes("скрыто"),
+    );
+  }
+});
+
+test("unexpected exit releases a blocking probe before withdrawing direct routes", async () => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  let crashes = 0;
+  const f = fixture({
+    onCrash() {
+      crashes++;
+      release();
+    },
+  });
+  await f.configure("youtube", saved);
+  await f.configure("discord", saved);
+  assert.equal(crashes, 0);
+  const probe = f.queue.run(() => wait);
+  f.crash();
+  await setImmediate();
+  assert.equal(crashes, 1);
+  await probe;
+  await f.queue.run(saved);
+  assert.equal(f.route(), "off");
+  assert.equal(f.service.state.running, null);
+});
+
+test("cancel while reading installed versions does not start a strategy", async () => {
+  const f = fixture();
+  const pending = f.service.testStrategies(["alt", "exp"]);
+  f.service.cancelBatch();
+  await pending;
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.service.state.batch?.active, false);
+});
+
+test("failed route restoration stops the unconfirmed helper and reports rollback", async () => {
+  let refused = false;
+  const f = fixture({
+    beforeRoute(mode) {
+      if (refused && mode === "discord") throw Error("route refused");
+    },
+  });
+  await f.configure("discord", saved);
+  refused = true;
+  await assert.rejects(
+    f.configure("youtube", async () => {
+      throw Error("save failed");
+    }),
+    /save failed.*route refused/,
+  );
+  assert.equal(f.route(), "off");
+  assert.equal(f.service.state.running, null);
 });

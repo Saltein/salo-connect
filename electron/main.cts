@@ -542,7 +542,15 @@ if (!app.requestSingleInstanceLock()) {
         // An unavailable statistics database must not prevent starting the VPN.
       }
       const helper = new ZapretService(
-        mode => core.setZapretMode(mode), mutate, publish,
+        (mode) => core.setZapretMode(mode),
+        mutate,
+        publish,
+        undefined,
+        () => {
+          if (!state.tunnelRunning || !core.probe) return;
+          cancelled = true;
+          void core.probe.cancel().catch(() => {});
+        },
       );
       zapret = helper;
       register("testZapretStrategies", ids => mutate(() => helper.testStrategies(ids,store.data.zapretMode,store.data.zapretFilters)));
@@ -1207,6 +1215,7 @@ if (!app.requestSingleInstanceLock()) {
           if (
             !cancelled &&
             !shuttingDown &&
+            state.phase !== "switching" &&
             sessionStart === state.startedAt &&
             current.selectedId === d.selectedId &&
             isDeepStrictEqual(current.quality, q) &&
@@ -1309,11 +1318,14 @@ if (!app.requestSingleInstanceLock()) {
         const desired = store.data.zapretMode;
         if (desired && desired !== "off") {
           await check;
-          if (!shuttingDown && store.data.zapretMode === desired)
-            await mutate(() => helper.configure(desired, async () => {}, store.data.zapretFilters)).catch(() => {});
+          await mutate(async () => {
+            if (store.data.zapretMode === desired)
+              await helper.configure(desired, async () => {}, store.data.zapretFilters);
+          }).catch(() => {});
         }
       }
       if (
+        !shuttingDown &&
         process.argv.includes(loginFlag) &&
         !loadingError &&
         store.data.startAtLogin === true &&

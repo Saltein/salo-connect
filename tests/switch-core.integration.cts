@@ -1,4 +1,4 @@
-import { clashMonitor } from "../electron/monitor-sources.cjs";
+import { clashMonitor, serverLabel } from "../electron/monitor-sources.cjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -292,7 +292,7 @@ test(
               monitor: clashMonitor(
                 controller,
                 secret,
-                new Map(profiles.map((p) => ["node-" + p.id, p.name])),
+                new Map(profiles.map((p) => ["node-" + p.id, serverLabel(p.name, p.server, p.port)])),
               ),
               selector: await clashSelector(controller, secret, probeUrl)(
                 options.switchCandidates,
@@ -420,7 +420,9 @@ test(
     const live = measured.rows?.find(
       (r) => r.ip === target && r.port === targetPort,
     );
-    assert(live && live.server === "a" && live.route === "VPN");
+    assert(live);
+    assert.equal(live.server, "a · 127.0.0.1:" + profiles[0].port);
+    assert.equal(live.route, "VPN");
     assert((live.upload ?? 0) > 0 && (live.download ?? 0) > 0);
     await monitor.close!(live.id, timeout());
     assert(

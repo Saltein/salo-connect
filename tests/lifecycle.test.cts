@@ -467,3 +467,65 @@ test("Zapret mode follows VPN reconnects and can be changed without replacing th
   await manager.stop();
   assert.deepEqual(modes, ["both", "youtube", "youtube", "off"]);
 });
+
+test("a server switch cancels an active Real delay probe without stopping the VPN", async () => {
+  const { qualityDefaults } = await import("../src/shared/api/quality.js");
+  const entered = latch();
+  let selected = "one";
+  let stops = 0;
+  const { manager } = setup(async () => ({
+    ...session(),
+    stop: async () => {
+      stops++;
+    },
+    quality: {
+      ids: ["one"],
+      async run(_id, _q, _speed, signal) {
+        entered.open();
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        throw Error("cancelled");
+      },
+    },
+    selector: {
+      ids: ["one", "two"],
+      current: async () => selected,
+      select: async (id) => {
+        selected = id;
+      },
+      verify: async () => {},
+      connections: async () => new Set(),
+      closeConnections: async () => {},
+    },
+  }));
+  await manager.start(config);
+  const pending = manager.ping(
+    "test",
+    [
+      {
+        id: "one",
+        name: "one",
+        type: "test",
+        server: "example.test",
+        port: 443,
+        outbound: {},
+      },
+    ],
+    () => assert.fail("stale result"),
+    undefined,
+    {
+      settings: qualityDefaults,
+      speed: false,
+      onSample: () => assert.fail("stale sample"),
+    },
+  );
+  await entered.wait;
+  const switching = manager.switchServer("two", "preserve");
+  assert.deepEqual(await pending, []);
+  await switching;
+  assert.equal(manager.phase, "connected");
+  assert.equal(selected, "two");
+  assert.equal(stops, 0);
+  await manager.stop();
+});

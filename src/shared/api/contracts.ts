@@ -116,6 +116,7 @@ export interface ZapretBatch {
   rows: {strategy: string; results: ZapretCheck["results"]; error: string}[];
 }
 export interface ZapretStatus {
+  diagnostics?: { at: number; message: string }[];
   batch?: ZapretBatch;
   testing: boolean;
   lastCheck: ZapretCheck | null;

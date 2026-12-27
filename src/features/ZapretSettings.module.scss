@@ -34,3 +34,41 @@
 .filters label:has(input[type="checkbox"]) {
   justify-content: flex-start;
 }
+
+.compact {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.heading,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  h2 {
+    margin: 0;
+  }
+}
+.debug {
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  summary {
+    cursor: pointer;
+    color: var(--teal-ink);
+  }
+  small {
+    display: block;
+    margin-top: 6px;
+  }
+  ol {
+    max-height: 10em;
+    overflow-y: auto;
+    margin-bottom: 0;
+    padding-inline-start: 1.5em;
+  }
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+}

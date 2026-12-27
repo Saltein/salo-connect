@@ -398,6 +398,9 @@ export class CoreManager {
       const batch = { pending: request } as NonNullable<
         CoreManager["switchQueue"]
       >;
+      // A background Real delay batch owns the same queue and can take minutes.
+      // Abort it before publishing "switching" so it cannot report stale failures.
+      void this.probe?.cancel().catch(() => {});
       const control = new AbortController();
       this.operation = control;
       this.switchQueue = batch;
@@ -688,6 +691,8 @@ export class CoreManager {
   ) {
     const live = plan && this.phase === "connected" ? this.session : undefined;
     if (
+      this.operation ||
+      this.stopping ||
       (this.active && plan?.settings.delayMethod === "tcp") ||
       (this.active && !live) ||
       this.probe

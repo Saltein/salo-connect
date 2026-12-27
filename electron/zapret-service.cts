@@ -78,7 +78,9 @@ const windows = {
   start: startWinws,
   fetch: fetchBytes,
 };
-type Runtime = Awaited<ReturnType<typeof startWinws>>;
+type Runtime = Omit<Awaited<ReturnType<typeof startWinws>>, "exitDetail"> & {
+  readonly exitDetail?: string;
+};
 type Session = {
   runtime: Runtime;
   version: string;
@@ -97,10 +99,18 @@ export class ZapretService {
     private routes: (mode: ZapretMode) => Promise<void>,
     private serialize: (task: () => Promise<void>) => Promise<void>,
     private publish: () => void,
-    private platform = windows,
+    private platform: Omit<typeof windows, "start"> & {
+      start(
+        version: string,
+        mode: Enabled,
+        filters: ZapretFilters,
+      ): Promise<Runtime>;
+    } = windows,
+    private onCrash?: () => void,
   ) {
     this.state = {
       supported: platform.supported,
+      diagnostics: [],
       testing: false,
       lastCheck: null,
       installed: null,
@@ -110,6 +120,13 @@ export class ZapretService {
       error: "",
       updateError: "",
     };
+  }
+  private record(message: string) {
+    const rows = this.state.diagnostics ?? [];
+    this.state.diagnostics = [
+      ...rows.slice(-39),
+      { at: Date.now(), message: scrub(message) },
+    ];
   }
   private requireSupported() {
     if (!this.platform.supported)
@@ -133,9 +150,10 @@ export class ZapretService {
     return this.pending;
   }
   private async update() {
-    const [current] = await this.platform.list();
-    this.state.installed = current ?? null;
     const signal = this.cancel.signal;
+    const [current] = await this.platform.list();
+    signal.throwIfAborted();
+    this.state.installed = current ?? null;
     const metadata = await this.platform.fetch(
       "https://api.github.com/repos/" + repo + "/releases/latest",
       {
@@ -159,9 +177,11 @@ export class ZapretService {
     });
     if (file.body.length !== asset.size) throw Error("Неполный архив Zapret");
     verifyArchive(file.body, asset.hash, "Zapret");
-    signal.throwIfAborted();
-    await this.platform.install(asset.version, file.body);
-    this.state.installed = asset.version;
+    await this.serialize(async () => {
+      signal.throwIfAborted();
+      await this.platform.install(asset.version, file.body);
+      this.state.installed = asset.version;
+    });
   }
   private batchControl?: AbortController;
   cancelBatch() {
@@ -185,8 +205,6 @@ export class ZapretService {
     const previous = this.session;
     if (this.diagnostic || this.batchControl)
       throw Error("Завершите текущую проверку");
-    const version = previous?.version ?? (await this.platform.list())[0];
-    if (!version) throw Error("Сначала загрузите релиз Zapret");
     const mode = previous?.mode ?? (desired === "off" ? "both" : desired);
     const filters = previous?.filters ?? savedFilters;
     const control = new AbortController();
@@ -201,6 +219,10 @@ export class ZapretService {
     this.state.batch = batch;
     this.clearCheck();
     try {
+      const version = previous?.version ?? (await this.platform.list())[0];
+      if (control.signal.aborted) return;
+      if (!version) throw Error("Сначала загрузите релиз Zapret");
+      if (previous) await this.routes("off");
       await this.stop();
       for (const id of input) {
         if (control.signal.aborted) break;
@@ -208,7 +230,8 @@ export class ZapretService {
         this.publish();
         try {
           await this.activate(mode, [version], { ...filters, strategy: id });
-          if (!previous) await this.routes(mode);
+          control.signal.throwIfAborted();
+          await this.routes(mode);
           control.signal.throwIfAborted();
           const results = await this.platform.test(mode, control.signal);
           if (!this.session?.runtime.alive)
@@ -224,7 +247,7 @@ export class ZapretService {
             });
         } finally {
           try {
-            if (!previous) await this.routes("off");
+            await this.routes("off");
           } finally {
             await this.stop();
           }
@@ -232,16 +255,12 @@ export class ZapretService {
       }
     } finally {
       try {
-        if (previous)
-          await this.activate(
-            previous.mode,
-            [previous.version],
-            previous.filters,
-          );
-        else await this.routes("off");
-      } catch {
-        this.state.error = "Не удалось восстановить исходную стратегию Zapret";
-        await this.routes("off");
+        await this.restore(previous);
+      } catch (error) {
+        this.state.error =
+          "Не удалось восстановить исходную стратегию Zapret. " +
+          scrub(errorMessage(error));
+        this.record(this.state.error);
         throw Error(this.state.error);
       } finally {
         this.batchControl = undefined;
@@ -295,14 +314,18 @@ export class ZapretService {
     const session = { version, mode, runtime, filters };
     this.session = session;
     void runtime.done
-      .then(() =>
-        this.serialize(async () => {
+      .then(() => {
+        if (this.session !== session) return;
+        // A live quality probe can hold the VPN queue for several minutes.
+        if (!this.changing) this.onCrash?.();
+        return this.serialize(async () => {
           if (this.session !== session) return;
           this.clearCheck();
           this.session = undefined;
           this.state.running = null;
           this.state.mode = "off";
-          this.state.error = "Процесс Zapret завершился";
+          this.state.error = runtime.exitDetail || "Процесс Zapret завершился";
+          this.record(this.state.error);
           try {
             await this.routes("off");
           } catch {
@@ -310,16 +333,55 @@ export class ZapretService {
               ". Не удалось убрать прямые маршруты. Переподключите VPN";
           }
           this.publish();
-        }),
-      )
+        });
+      })
       .catch(() => {});
     return session;
   }
   private async stop() {
-    if (this.session) await this.session.runtime.stop();
+    if (this.session) {
+      await this.session.runtime.stop();
+      this.record("Процесс Zapret остановлен");
+    }
     this.session = undefined;
     this.state.running = null;
     this.state.mode = "off";
+  }
+  // The old handle may still be alive if the first stop failed.
+  private async restore(previous?: Session) {
+    try {
+      if (this.session !== previous || !previous?.runtime.alive) {
+        try {
+          await this.routes("off");
+        } finally {
+          await this.stop();
+        }
+        if (previous)
+          await this.activate(
+            previous.mode,
+            [previous.version],
+            previous.filters,
+          );
+      }
+      if (previous) {
+        await this.routes(previous.mode);
+        if (!this.session?.runtime.alive)
+          throw Error("Процесс Zapret завершился");
+      }
+    } catch (error) {
+      let reason = scrub(errorMessage(error));
+      try {
+        await this.routes("off");
+      } catch {
+        reason += ". Не удалось убрать прямые маршруты. Переподключите VPN";
+      }
+      try {
+        await this.stop();
+      } catch {
+        reason += ". Не удалось остановить процесс Zapret";
+      }
+      throw Error(reason);
+    }
   }
   private async activate(
     mode: Enabled,
@@ -329,9 +391,16 @@ export class ZapretService {
     let last: unknown = Error("Сначала загрузите релиз Zapret");
     for (const version of versions) {
       try {
+        this.record(
+          "Запуск " + version + " · " + strategyLabel(filters.strategy),
+        );
+        this.publish();
         const session = await this.launch(version, mode, filters);
         if (!session.runtime.alive)
-          throw Error("Zapret завершился при запуске");
+          throw Error(
+            session.runtime.exitDetail || "Zapret завершился при запуске",
+          );
+        this.record("WinDivert сообщил о начале захвата");
         this.state.running = version;
         this.state.mode = mode;
         if (version !== versions[0])
@@ -339,6 +408,7 @@ export class ZapretService {
             "Новый релиз не запустился. Используется " + version;
         return;
       } catch (e) {
+        this.record(errorMessage(e));
         last = e;
         await this.stop();
       }
@@ -356,6 +426,7 @@ export class ZapretService {
     if (
       (!previous && mode === "off" && !this.state.error) ||
       (previous?.mode === mode &&
+        !this.state.error &&
         previous.runtime.alive &&
         isDeepStrictEqual(previous.filters, filters))
     ) {
@@ -375,24 +446,20 @@ export class ZapretService {
         await this.routes(mode);
       }
       if (this.session && !this.session.runtime.alive)
-        throw Error("Zapret завершился при применении маршрутов");
+        throw Error(
+          this.session.runtime.exitDetail ||
+            "Zapret завершился при применении маршрутов",
+        );
       await persist();
     } catch (e) {
       this.state.error = scrub(errorMessage(e));
       try {
-        await this.routes("off");
-        await this.stop();
-        if (previous) {
-          await this.activate(
-            previous.mode,
-            [previous.version],
-            previous.filters,
-          );
-          await this.routes(previous.mode);
-        }
-      } catch {
+        await this.restore(previous);
+      } catch (rollback) {
         this.state.error +=
-          ". Не удалось восстановить предыдущий режим. Проверьте Zapret и переподключите VPN";
+          ". Не удалось восстановить предыдущий режим. " +
+          scrub(errorMessage(rollback));
+        this.record(this.state.error);
       }
       throw Error(this.state.error);
     } finally {
@@ -404,6 +471,7 @@ export class ZapretService {
     this.cancelBatch();
     this.clearCheck();
     this.cancel.abort();
+    this.cancel = new AbortController();
   }
   async shutdown() {
     await this.pending;

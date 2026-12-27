@@ -1,6 +1,7 @@
 import { Snapshot } from "@/shared/api/contracts";
 import { ConnectionPanel } from "@/widgets/ConnectionPanel";
 import { ServerList } from "@/widgets/ServerList";
+import { ZapretPanel } from "@/features/ZapretPanel";
 import { Subscription } from "@/features/Subscription";
 
 import { useSession } from "@/entities/client";
@@ -19,6 +20,7 @@ export function ConnectionPage({
     <div className={s.dashboard}>
       <div className={s["dashboard-side"]}>
         <ConnectionPanel data={data} setTab={setTab} />
+        <ZapretPanel data={data} />
         <Subscription data={preview} showDemoButton={showDemoButton} />
       </div>
       <div className={s["dashboard-side"] + " " + s.servers}>

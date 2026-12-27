@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   SmartServerSelector,
   qualityScore,
@@ -126,7 +125,7 @@ test("timeouts and cancellation close pending CONNECT without contacting the res
     defaults,
     false,
     new AbortController().signal,
-    40,
+    500,
     true,
   );
   assert.equal(connects, 1);
@@ -146,10 +145,13 @@ test("timeouts and cancellation close pending CONNECT without contacting the res
   assert.equal(result.connectMs, null);
   assert.equal(result.ms, null);
   const c = new AbortController();
+  const connected = once(server, "connect", { signal: AbortSignal.timeout(3000) });
   const pending = probeQuality(access, "a", defaults, false, c.signal);
-  await sleep(20);
+  const [, socket] = await connected;
+  const closed = once(socket, "close", { signal: AbortSignal.timeout(3000) });
   c.abort();
   await assert.rejects(pending, { name: "AbortError" });
+  await closed;
 });
 test("provider groups keep declared members, native policy and default", () => {
   const members = ["A", "B"].map((tag, i) => ({
